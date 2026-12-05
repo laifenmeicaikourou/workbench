@@ -44,6 +44,8 @@
   .item-l{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:8px 0;border-bottom:1px dashed var(--line)}
   .item-l:last-child{border-bottom:0}
   .item-l .d{color:var(--muted)}
+  .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:#f1f3f5;color:var(--muted);white-space:nowrap}
+  .tag.done{background:#eff7f3;color:var(--ok)}
   .empty{font-size:13px;color:var(--muted)}
 </style>
 </head>
@@ -81,6 +83,12 @@
       <button class="ghost" type="button" id="syncBtn">立即同步</button>
     </div>
     <div class="list" id="list"></div>
+  </div>
+
+  <div class="card">
+    <div style="font-size:14px">最近记录</div>
+    <div class="hint">本地回看，最近 30 条（正文仍在腾讯文档里）</div>
+    <div class="list" id="history"></div>
   </div>
 </div>
 
@@ -135,6 +143,7 @@ async function loadState() {
     }
   } catch (e) { document.getElementById("remind").textContent = "读取提醒失败：" + e.message; }
   await loadPending();
+  await loadHistory();
 }
 
 async function loadPending() {
@@ -145,6 +154,19 @@ async function loadPending() {
     box.innerHTML = rows.map(r =>
       `<div class="item-l"><span>${esc(r.date_text)}</span>
         <span class="d">${esc(r.last_error || "等待同步")}</span></div>`).join("");
+  } catch (e) { box.innerHTML = `<div class="empty">读取失败：${esc(e.message)}</div>`; }
+}
+
+async function loadHistory() {
+  const box = document.getElementById("history");
+  if (!box) return;
+  try {
+    const data = await jfetch("/api/diary/records");
+    if (!data.records.length) { box.innerHTML = '<div class="empty">还没有记录</div>'; return; }
+    box.innerHTML = data.records.map(r => {
+      const flag = r.status === "synced" ? '<span class="tag done">已进文档</span>' : '<span class="tag">待同步</span>';
+      return `<div class="item-l"><span>${esc(r.date_text)}<div class="hint" style="margin-top:2px">${esc(r.preview || "（正文为空）")}</div></span>${flag}</div>`;
+    }).join("");
   } catch (e) { box.innerHTML = `<div class="empty">读取失败：${esc(e.message)}</div>`; }
 }
 

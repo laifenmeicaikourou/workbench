@@ -80,6 +80,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/status":
             return self._json(reminder.status(self.cfg))
 
+        # GET /api/<模块>/<读动作> → 转发到模块 api 里同名可调用对象
+        parts = [p for p in path.split("/") if p]
+        if len(parts) == 3 and parts[0] == "api" and parts[1] in mods:
+            fn = (mods[parts[1]].get("api") or {}).get(parts[2])
+            if callable(fn):
+                try:
+                    return self._json(fn(self.cfg, {}))
+                except Exception as exc:
+                    return self._json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+
         for name in mods:
             if path == f"/modules/{name}":
                 tpl = ROOT / "modules" / name / "templates" / "index.html"

@@ -32,7 +32,9 @@ def new_id() -> str:
 def write_record(module: str, record: dict, box: str = INBOX) -> Path:
     record.setdefault("id", new_id())
     record.setdefault("created_at", datetime.now().isoformat(timespec="seconds"))
-    path = module_root(module) / box / f"{record['id']}.json"
+    root = module_root(module) / box
+    root.mkdir(parents=True, exist_ok=True)  # 允许模块自定义分类目录
+    path = root / f"{record['id']}.json"
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)  # 原子落盘，避免半截文件
@@ -41,7 +43,10 @@ def write_record(module: str, record: dict, box: str = INBOX) -> Path:
 
 def list_records(module: str, box: str = INBOX) -> list[dict]:
     out: list[dict] = []
-    for p in sorted((module_root(module) / box).glob("*.json"), reverse=True):
+    folder = module_root(module) / box
+    if not folder.exists():
+        return out
+    for p in sorted(folder.glob("*.json"), reverse=True):
         try:
             out.append(json.loads(p.read_text(encoding="utf-8")))
         except json.JSONDecodeError:
@@ -63,3 +68,14 @@ def mark_record(module: str, record_id: str, **fields) -> None:
     record = json.loads(path.read_text(encoding="utf-8"))
     record.update(fields)
     write_record(module, record, INBOX)
+
+
+def update_record(module: str, record_id: str, box: str, **fields) -> dict | None:
+    """就地更新某条记录（任意分类目录），返回更新后的记录。"""
+    path = module_root(module) / box / f"{record_id}.json"
+    if not path.exists():
+        return None
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record.update(fields)
+    write_record(module, record, box)
+    return record

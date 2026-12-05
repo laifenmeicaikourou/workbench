@@ -4,9 +4,16 @@
     "port": 8765
   },
   "reminders": {
-    "diary": "21:00"
+    "money": "21:30",
+    "diary": "21:00",
+    "csdn": "09:00"
   },
   "modules": {
+    "money": {
+      "enabled": true,
+      "title": "记账",
+      "desc": "每天提醒记账；支付宝/微信无查询接口，只做手动记录"
+    },
     "diary": {
       "enabled": true,
       "title": "日记",
@@ -26,6 +33,12 @@
         "思考与反思",
         "后续行动/代办启发"
       ]
+    },
+    "csdn": {
+      "enabled": true,
+      "title": "CSDN 文章",
+      "desc": "提醒发布草稿箱里的文章；无官方发布接口，只做提醒与登记",
+      "statuses": ["草稿", "已发布"]
     }
   },
   "tencent_docs": {

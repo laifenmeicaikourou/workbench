@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSDN 文章 · 工作台</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--line:#e5e7eb;--ink:#1f2328;--muted:#6b7280;--accent:#1f4837;--ok:#0f6b4f;--warn:#9a5b00}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.65}
+  .wrap{max-width:760px;margin:0 auto;padding:36px 20px 64px}
+  a.back{color:var(--muted);text-decoration:none;font-size:13px}
+  a.back:hover{color:var(--ink)}
+  h1{font-size:21px;margin:14px 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 22px}
+  .bar{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin-bottom:18px;font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin-bottom:16px}
+  label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
+  .grid{display:flex;gap:12px;flex-wrap:wrap}
+  .field{flex:1 1 150px}
+  input,select{font:inherit;width:100%;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit}
+  input:focus,select:focus{outline:2px solid rgba(31,72,55,.18);border-color:#9ca3af}
+  .actions{display:flex;align-items:center;gap:12px;margin-top:18px}
+  button{font:inherit;padding:9px 20px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+  button.mini{padding:4px 12px;font-size:12px;background:#fff;color:var(--accent)}
+  button:disabled{opacity:.55;cursor:not-allowed}
+  .result{margin-top:14px;font-size:13px;padding:10px 12px;border-radius:8px;display:none}
+  .result.ok{display:block;background:#eff7f3;color:var(--ok)}
+  .result.err{display:block;background:#fdf4e6;color:var(--warn)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;color:var(--muted);font-weight:400;padding:6px 8px;border-bottom:1px solid var(--line)}
+  td{padding:7px 8px;border-bottom:1px dashed var(--line);vertical-align:top}
+  tr:last-child td{border-bottom:0}
+  .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:#f1f3f5;color:var(--muted)}
+  .tag.done{background:#eff7f3;color:var(--ok)}
+  .empty{font-size:13px;color:var(--muted)}
+  .note{font-size:12px;color:var(--muted);margin-top:10px}
+  a.link{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/">← 返回工作台</a>
+  <h1>CSDN 文章</h1>
+  <p class="sub">CSDN 没有发布接口，这里只登记状态；发布还是要您在 CSDN 上点</p>
+
+  <div class="bar" id="remind">加载中…</div>
+
+  <form class="card" id="form">
+    <div class="grid">
+      <div class="field" style="flex:1 1 260px"><label class="f" for="title">标题</label>
+        <input type="text" id="title" placeholder="麒麟系统 xxx 处理流程 SOP"></div>
+      <div class="field"><label class="f" for="status">状态</label>
+        <select id="status"></select></div>
+      <div class="field"><label class="f" for="date">日期</label>
+        <input type="date" id="date"></div>
+    </div>
+    <div class="grid" style="margin-top:12px">
+      <div class="field" style="flex:1 1 300px"><label class="f" for="url">链接</label>
+        <input type="text" id="url" placeholder="发布后贴 CSDN 链接，可留空"></div>
+      <div class="field" style="flex:1 1 200px"><label class="f" for="note">备注</label>
+        <input type="text" id="note" placeholder="草稿位置 / 待补的图"></div>
+    </div>
+    <div class="actions">
+      <button type="submit" id="btn">登记</button>
+      <span class="note" style="margin:0">标题必填</span>
+    </div>
+    <div class="result" id="result"></div>
+  </form>
+
+  <div class="card">
+    <div id="list"></div>
+    <div class="note">数据只存本地 data/csdn/，不上传、不进 Git。</div>
+  </div>
+</div>
+
+<script>
+const MODULE_CFG = {{MODULE_CFG}};
+const STATUSES = (MODULE_CFG.statuses && MODULE_CFG.statuses.length) ? MODULE_CFG.statuses : ["草稿","已发布"];
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pad = n => String(n).padStart(2,"0");
+const today = () => { const t = new Date(); return `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`; };
+document.getElementById("date").value = today();
+document.getElementById("status").innerHTML = STATUSES.map(s => `<option>${esc(s)}</option>`).join("");
+
+function showResult(ok, text) {
+  const box = document.getElementById("result");
+  box.className = "result " + (ok ? "ok" : "err");
+  box.textContent = text;
+}
+
+async function jfetch(url, opt) {
+  const r = await fetch(url, opt);
+  const data = await r.json().catch(() => ({ ok: false, error: "回包不是 JSON" }));
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+async function load() {
+  try {
+    const status = await jfetch("/api/status");
+    const mine = status.find(m => m.module === "csdn");
+    if (mine) document.getElementById("remind").textContent = mine.text || "";
+  } catch (e) { document.getElementById("remind").textContent = "读取提醒失败：" + e.message; }
+
+  const box = document.getElementById("list");
+  try {
+    const data = await jfetch("/api/csdn/records");
+    if (!data.records.length) { box.innerHTML = '<div class="empty">还没有登记文章</div>'; return; }
+    box.innerHTML = `<table><thead><tr><th>日期</th><th>标题</th><th>状态</th><th></th></tr></thead><tbody>` +
+      data.records.map(r => {
+        const done = r.status !== "草稿";
+        const titleCell = r.url ? `<a class="link" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title);
+        const noteCell = r.note ? `<div class="note" style="margin:2px 0 0">${esc(r.note)}</div>` : "";
+        const action = done ? "" : `<button class="mini" data-id="${esc(r.id)}">标为已发布</button>`;
+        return `<tr><td>${esc(r.date || "")}</td><td>${titleCell}${noteCell}</td>
+          <td><span class="tag${done ? " done" : ""}">${esc(r.status)}</span></td><td style="text-align:right">${action}</td></tr>`;
+      }).join("") + `</tbody></table>`;
+  } catch (e) { box.innerHTML = `<div class="empty">读取失败：${esc(e.message)}</div>`; }
+}
+
+document.getElementById("list").addEventListener("click", async ev => {
+  const btn = ev.target.closest("button[data-id]");
+  if (!btn) return;
+  btn.disabled = true; btn.textContent = "标记中…";
+  try {
+    const res = await jfetch("/api/csdn/mark", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: btn.dataset.id, status: "已发布" })
+    });
+    showResult(true, res.message || "已标记");
+  } catch (e) { showResult(false, "标记失败：" + e.message); }
+  await load();
+});
+
+document.getElementById("form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const btn = document.getElementById("btn");
+  btn.disabled = true; btn.textContent = "提交中…";
+  try {
+    const res = await jfetch("/api/csdn/add", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: document.getElementById("title").value.trim(),
+        status: document.getElementById("status").value,
+        date: document.getElementById("date").value,
+        url: document.getElementById("url").value.trim(),
+        note: document.getElementById("note").value.trim()
+      })
+    });
+    showResult(true, res.message || "已登记");
+    document.getElementById("title").value = "";
+    document.getElementById("url").value = "";
+    document.getElementById("note").value = "";
+  } catch (e) {
+    showResult(false, "登记失败：" + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "登记";
+    await load();
+  }
+});
+
+load();
+</script>
+</body>
+</html>

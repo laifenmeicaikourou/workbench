@@ -130,6 +130,31 @@ def handle_submit(cfg: dict, payload: dict) -> dict:
     return result
 
 
+def _preview(rec: dict, limit: int = 70) -> str:
+    """把一条记录压成一行摘要，用于页面回看。"""
+    parts: list[str] = []
+    for name, body in (rec.get("items") or {}).items():
+        if body:
+            parts.append(f"{name}：{body}")
+    for name, body in (rec.get("reflections") or {}).items():
+        if body:
+            parts.append(f"{name}：{body}")
+    text = " / ".join(parts)
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def list_records(cfg: dict, payload: dict) -> dict:
+    """本地回看：已同步 + 待同步合并，按日期倒序。只读本地，不请求文档。"""
+    rows = storage.list_records("diary", storage.SYNCED) + storage.list_records("diary", storage.INBOX)
+    rows.sort(key=lambda r: (r.get("date", ""), r.get("created_at", "")), reverse=True)
+    return {
+        "records": [{"id": r.get("id"), "date": r.get("date"), "date_text": r.get("date_text"),
+                     "status": r.get("status", "pending"), "preview": _preview(r)}
+                    for r in rows[:30]],
+        "total": len(rows),
+    }
+
+
 def handle_sync(cfg: dict, payload: dict) -> dict:
     file_id, _ = _target(cfg)
     ids = payload.get("ids")
@@ -157,12 +182,25 @@ def handle_sync(cfg: dict, payload: dict) -> dict:
 
 def build_reminder(cfg: dict) -> dict:
     mc = module_cfg(cfg, "diary")
-    pending = len(storage.list_records("diary", storage.INBOX))
+    today = date.today().isoformat()
+    synced = storage.list_records("diary", storage.SYNCED)
+    inbox = storage.list_records("diary", storage.INBOX)
+    all_rows = synced + inbox
+
+    todays = [r for r in all_rows if r.get("date") == today]
+    pending = len(inbox)
     tail = f"，另有 {pending} 条在待同步队列" if pending else ""
-    return {
-        "text": f"今天该写日记了——五段写完提交，直接进文档末尾{tail}",
-        "href": mc.get("doc_url", ""),
-    }
+
+    if todays:
+        return {"text": f"今天的日记已经写了 {len(todays)} 条{tail}",
+                "href": mc.get("doc_url", "")}
+
+    last = max((r.get("date", "") for r in all_rows), default="")
+    if last:
+        return {"text": f"今天还没写日记，上一篇是 {last} 那天的{tail}",
+                "href": mc.get("doc_url", "")}
+    return {"text": f"今天该写日记了——五段写完提交，直接进文档末尾{tail}",
+            "href": mc.get("doc_url", "")}
 
 
 MODULE = {
@@ -170,6 +208,6 @@ MODULE = {
     "title": "日记",
     "desc": "五段式日记，提交后按原档格式追加到腾讯文档末尾",
     "default_time": "21:00",
-    "api": {"submit": handle_submit, "sync": handle_sync},
+    "api": {"submit": handle_submit, "sync": handle_sync, "records": list_records},
     "reminder": build_reminder,
 }
