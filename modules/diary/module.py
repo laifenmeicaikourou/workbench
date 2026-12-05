@@ -1,4 +1,14 @@
-"""日记模块：四段式表单提交 → 本地落盘 → 追加到腾讯文档末尾。
+"""日记模块：五段式表单提交 → 本地落盘 → 按原档格式追加到腾讯文档末尾。
+
+段落格式照用户现有文档还原（2026-12-05 核对）：
+    2026年9月22日 星期二          Heading1 / 加粗 18pt Arial
+    实时客观记录：                 加粗 微软雅黑 10.5
+    工作： xxx                    加粗 微软雅黑 10.5
+    （学习条目带制表符缩进）
+    空行
+    情绪感受：                     加粗标签
+    \\t正文                        制表符缩进、不加粗 Arial 10.5
+    观察与细节捕捉：/ 思考与反思：/ 后续行动/代办启发： 同上
 
 数据目录：data/diary/inbox（待同步）、data/diary/synced（已同步），与其它模块互不共享。
 """
@@ -13,20 +23,65 @@ from . import sync_tencent as td
 
 WEEKDAYS = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 
+TITLE_FMT = {"bold": True, "font_size": 18, "font_family": "Arial"}
+LABEL_FMT = {"bold": True, "font_size": 10.5, "font_family": "微软雅黑"}
+BODY_FMT = {"font_size": 10.5, "font_family": "Arial"}
+BLANK = ""  # 空段落：接口对空文本的解释是「在此处插段落分隔」，文档末尾即得到真正的空行
+
 
 def _date_text(raw: str) -> str:
-    """'2026-12-05' → '2026年12月5日星期六'（与用户原档格式一致）。"""
+    """'2026-12-05' → '2026年12月5日 星期六'（与原档一致：日期与星期之间一个空格）。"""
     d = datetime.strptime(raw, "%Y-%m-%d").date() if raw else date.today()
-    return f"{d.year}年{d.month}月{d.day}日{WEEKDAYS[d.weekday()]}"
+    return f"{d.year}年{d.month}月{d.day}日 {WEEKDAYS[d.weekday()]}"
 
 
-def _sections(cfg: dict) -> list[str]:
-    return list(module_cfg(cfg, "diary").get("sections") or ["工作", "运动", "小红书", "闲鱼"])
+def _layout(cfg: dict) -> dict:
+    mc = module_cfg(cfg, "diary")
+    return {
+        "record_label": mc.get("record_label") or "实时客观记录：",
+        "items": list(mc.get("record_items") or [{"name": "工作"}, {"name": "运动"},
+                                                 {"name": "闲鱼"}, {"name": "看书"},
+                                                 {"name": "学习", "indent": True}]),
+        "reflections": list(mc.get("reflections") or ["情绪感受", "观察与细节捕捉",
+                                                      "思考与反思", "后续行动/代办启发"]),
+    }
+
+
+def _item_names(cfg: dict) -> list[dict]:
+    return _layout(cfg)["items"]
+
+
+def _reflection_names(cfg: dict) -> list[str]:
+    return _layout(cfg)["reflections"]
 
 
 def _target(cfg: dict) -> tuple[str, str]:
     mc = module_cfg(cfg, "diary")
     return mc.get("file_id", ""), mc.get("doc_url", "")
+
+
+def build_blocks(cfg: dict, date_line: str, items: dict, reflections: dict) -> list[dict]:
+    """把一条日记摊成文档里应有的段落序列。"""
+    layout = _layout(cfg)
+    blocks: list[dict] = [{"text": date_line, "level": "1", "fmt": TITLE_FMT}]
+    blocks.append({"text": layout["record_label"], "level": "0", "fmt": LABEL_FMT})
+
+    for spec in layout["items"]:
+        name = spec["name"] if isinstance(spec, dict) else str(spec)
+        prefix = "\t" if isinstance(spec, dict) and spec.get("indent") else ""
+        content = (items.get(name) or "").strip()
+        blocks.append({"text": f"{prefix}{name}： {content}".rstrip() if content
+                       else f"{prefix}{name}： ", "level": "0", "fmt": LABEL_FMT})
+
+    blocks.append({"text": BLANK, "level": "0"})  # 条目与情绪感受之间的空行
+
+    for name in layout["reflections"]:
+        blocks.append({"text": f"{name}：", "level": "0", "fmt": LABEL_FMT})
+        body = (reflections.get(name) or "").strip()
+        blocks.append({"text": "\t" + body if body else "\t", "level": "0", "fmt": BODY_FMT})
+
+    blocks.append({"text": BLANK, "level": "0"})  # 与下一篇之间的空行
+    return blocks
 
 
 # ---------------- 动作 ----------------
@@ -37,18 +92,21 @@ def handle_submit(cfg: dict, payload: dict) -> dict:
     except ValueError:
         raise ValueError("日期格式应为 YYYY-MM-DD")
 
-    body = payload.get("sections") or {}
-    if not isinstance(body, dict):
-        raise ValueError("sections 必须是对象")
-    filled = {k: (str(v).strip() if v is not None else "") for k, v in body.items()}
-    if not any(filled.values()):
-        raise ValueError("四个段落都是空的，先写点什么")
+    items = payload.get("items") or {}
+    reflections = payload.get("reflections") or {}
+    if not isinstance(items, dict) or not isinstance(reflections, dict):
+        raise ValueError("items / reflections 必须是对象")
+    items = {k: (str(v).strip() if v is not None else "") for k, v in items.items()}
+    reflections = {k: (str(v).strip() if v is not None else "") for k, v in reflections.items()}
+    if not any(items.values()) and not any(reflections.values()):
+        raise ValueError("全部为空，先写点什么")
 
     file_id, doc_url = _target(cfg)
     record = {
         "date": raw_date or date.today().isoformat(),
         "date_text": date_line,
-        "sections": filled,
+        "items": items,
+        "reflections": reflections,
         "status": "pending",
         "target_file_id": file_id,
         "target_doc_url": doc_url,
@@ -56,14 +114,15 @@ def handle_submit(cfg: dict, payload: dict) -> dict:
     path = storage.write_record("diary", record)
     rec_id = record["id"]
 
-    result = {"id": rec_id, "saved": str(path.relative_to(path.parents[2])), "synced": False}
-    # 提交即尝试写回；失败不丢数据，留在待同步队列
+    result = {"id": rec_id, "saved": f"data/diary/inbox/{rec_id}.json", "synced": False}
     try:
-        info = td.append_entry(cfg, file_id, date_line,
-                               [(k, filled.get(k, "")) for k in _sections(cfg)])
-        storage.mark_record("diary", rec_id, status="synced", synced_at=datetime.now().isoformat(timespec="seconds"))
+        blocks = build_blocks(cfg, date_line, items, reflections)
+        info = td.append_entry(cfg, file_id, blocks)
+        storage.mark_record("diary", rec_id, status="synced",
+                            synced_at=datetime.now().isoformat(timespec="seconds"))
         storage.move_record("diary", rec_id, storage.INBOX, storage.SYNCED)
-        result.update(synced=True, append=info, message="已追加到腾讯文档末尾")
+        result.update(synced=True, append={"date": date_line, "paragraphs": len(info["paragraphs"])},
+                      message="已追加到腾讯文档末尾")
     except Exception as exc:
         storage.mark_record("diary", rec_id, status="pending", last_error=str(exc)[:300])
         result.update(synced=False, error_hint=str(exc)[:300],
@@ -81,12 +140,13 @@ def handle_sync(cfg: dict, payload: dict) -> dict:
     done, failed = [], []
     for rec in sorted(pending, key=lambda r: r.get("date", "")):
         try:
-            info = td.append_entry(cfg, file_id, rec["date_text"],
-                                   [(k, rec["sections"].get(k, "")) for k in _sections(cfg)])
+            blocks = build_blocks(cfg, rec["date_text"], rec.get("items") or {},
+                                  rec.get("reflections") or {})
+            td.append_entry(cfg, file_id, blocks)
             storage.mark_record("diary", rec["id"], status="synced",
                                 synced_at=datetime.now().isoformat(timespec="seconds"))
             storage.move_record("diary", rec["id"], storage.INBOX, storage.SYNCED)
-            done.append({"id": rec["id"], "date": rec["date_text"], "append": info})
+            done.append({"id": rec["id"], "date": rec["date_text"]})
         except Exception as exc:
             storage.mark_record("diary", rec["id"], last_error=str(exc)[:300])
             failed.append({"id": rec["id"], "date": rec.get("date_text"), "error": str(exc)[:300]})
@@ -100,7 +160,7 @@ def build_reminder(cfg: dict) -> dict:
     pending = len(storage.list_records("diary", storage.INBOX))
     tail = f"，另有 {pending} 条在待同步队列" if pending else ""
     return {
-        "text": f"今天该写日记了——四段写完提交，直接进文档末尾{tail}",
+        "text": f"今天该写日记了——五段写完提交，直接进文档末尾{tail}",
         "href": mc.get("doc_url", ""),
     }
 
@@ -108,7 +168,7 @@ def build_reminder(cfg: dict) -> dict:
 MODULE = {
     "name": "diary",
     "title": "日记",
-    "desc": "四段式日记，提交后追加到腾讯文档末尾",
+    "desc": "五段式日记，提交后按原档格式追加到腾讯文档末尾",
     "default_time": "21:00",
     "api": {"submit": handle_submit, "sync": handle_sync},
     "reminder": build_reminder,

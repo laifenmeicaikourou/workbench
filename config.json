@@ -12,7 +12,20 @@
       "title": "日记",
       "doc_url": "https://docs.qq.com/doc/DRGVkUmt3bEVTdnJL",
       "file_id": "DRGVkUmt3bEVTdnJL",
-      "sections": ["工作", "运动", "小红书", "闲鱼"]
+      "record_label": "实时客观记录：",
+      "record_items": [
+        {"name": "工作"},
+        {"name": "运动"},
+        {"name": "闲鱼"},
+        {"name": "看书"},
+        {"name": "学习", "indent": true}
+      ],
+      "reflections": [
+        "情绪感受",
+        "观察与细节捕捉",
+        "思考与反思",
+        "后续行动/代办启发"
+      ]
     }
   },
   "tencent_docs": {

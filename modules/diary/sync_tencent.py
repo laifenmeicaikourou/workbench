@@ -114,22 +114,22 @@ def _next_index(resp: dict, fallback: int) -> int:
     return fallback
 
 
-def append_entry(cfg: dict, file_id: str, date_line: str, sections: list[tuple[str, str]]) -> dict:
-    """按「日期 Heading1 + 各段正文」结构追加到文档末尾。"""
+def append_entry(cfg: dict, file_id: str, blocks: list[dict]) -> dict:
+    """按给定的段落序列追加到文档末尾。
+
+    blocks 每项：{"text": 段落文本, "level": "1"=标题/"0"=正文, "fmt": 文本格式字典}
+    """
     idx = tail_index(cfg, file_id)
     start = idx
 
-    resp = call(cfg, "doc-mcp", "insert_paragraph_with_text",
-                {"file_id": file_id, "idx": idx, "text": date_line, "level": "1"})
-    idx = _next_index(resp, idx + len(date_line) + 1)
-
     written: list[str] = []
-    for name, body in sections:
-        body = (body or "").strip()
-        text = f"{name}：{body}" if body else f"{name}："
-        resp = call(cfg, "doc-mcp", "insert_paragraph_with_text",
-                    {"file_id": file_id, "idx": idx, "text": text, "level": "0"})
+    for block in blocks:
+        text = block.get("text", "")
+        args = {"file_id": file_id, "idx": idx, "text": text, "level": block.get("level", "0")}
+        if block.get("fmt"):
+            args["text_format"] = block["fmt"]
+        resp = call(cfg, "doc-mcp", "insert_paragraph_with_text", args)
         idx = _next_index(resp, idx + len(text) + 1)
         written.append(text)
 
-    return {"from_index": start, "next_index": idx, "date": date_line, "paragraphs": written}
+    return {"from_index": start, "next_index": idx, "paragraphs": written}
