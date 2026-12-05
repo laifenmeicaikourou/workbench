@@ -1,13 +1,13 @@
 """日记模块：五段式表单提交 → 本地落盘 → 按原档格式追加到腾讯文档末尾。
 
-段落格式照用户现有文档还原（2026-12-05 核对）：
-    2026年9月22日 星期二          Heading1 / 加粗 18pt Arial
-    客观事实记录：                 加粗 微软雅黑 10.5
-    工作： xxx                    加粗 微软雅黑 10.5
+段落格式照用户现有文档还原（2026-12-05 核对，字体统一宋体）：
+    2026年9月22日 星期二          Heading1 / 加粗 18pt 宋体
+    客观事实记录：\t               加粗 宋体 10.5
+    工作：\t xxx                   加粗 宋体 10.5（标签与内容以 Tab 分隔）
     （学习条目带制表符缩进）
     空行
     情绪感受：                     加粗标签
-    \\t正文                        制表符缩进、不加粗 Arial 10.5
+    \\t正文                        制表符缩进、不加粗 宋体 10.5
     观察与细节捕捉：/ 思考与反思：/ 后续行动/代办启发： 同上
 
 数据目录：data/diary/inbox（待同步）、data/diary/synced（已同步），与其它模块互不共享。
@@ -23,9 +23,9 @@ from . import sync_tencent as td
 
 WEEKDAYS = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 
-TITLE_FMT = {"bold": True, "font_size": 18, "font_family": "Arial"}
-LABEL_FMT = {"bold": True, "font_size": 10.5, "font_family": "微软雅黑"}
-BODY_FMT = {"font_size": 10.5, "font_family": "Arial"}
+TITLE_FMT = {"bold": True, "font_size": 18, "font_family": "宋体"}
+LABEL_FMT = {"bold": True, "font_size": 10.5, "font_family": "宋体"}
+BODY_FMT = {"font_size": 10.5, "font_family": "宋体"}
 BLANK = ""  # 空段落：接口对空文本的解释是「在此处插段落分隔」，文档末尾即得到真正的空行
 
 
@@ -64,14 +64,14 @@ def build_blocks(cfg: dict, date_line: str, items: dict, reflections: dict) -> l
     """把一条日记摊成文档里应有的段落序列。"""
     layout = _layout(cfg)
     blocks: list[dict] = [{"text": date_line, "level": "1", "fmt": TITLE_FMT}]
-    blocks.append({"text": layout["record_label"], "level": "0", "fmt": LABEL_FMT})
+    blocks.append({"text": layout["record_label"] + "\t", "level": "0", "fmt": LABEL_FMT})
 
     for spec in layout["items"]:
         name = spec["name"] if isinstance(spec, dict) else str(spec)
         prefix = "\t" if isinstance(spec, dict) and spec.get("indent") else ""
         content = (items.get(name) or "").strip()
-        blocks.append({"text": f"{prefix}{name}： {content}".rstrip() if content
-                       else f"{prefix}{name}： ", "level": "0", "fmt": LABEL_FMT})
+        blocks.append({"text": f"{prefix}{name}：\t{content}".rstrip() if content
+                       else f"{prefix}{name}：\t", "level": "0", "fmt": LABEL_FMT})
 
     blocks.append({"text": BLANK, "level": "0"})  # 条目与情绪感受之间的空行
 
