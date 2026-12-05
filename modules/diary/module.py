@@ -40,7 +40,7 @@ def _layout(cfg: dict) -> dict:
     return {
         "record_label": mc.get("record_label") or "实时客观记录：",
         "items": list(mc.get("record_items") or [{"name": "工作"}, {"name": "运动"},
-                                                 {"name": "闲鱼"}, {"name": "看书"},
+                                                 {"name": "看书"},
                                                  {"name": "学习", "indent": True}]),
         "reflections": list(mc.get("reflections") or ["情绪感受", "观察与细节捕捉",
                                                       "思考与反思", "后续行动/代办启发"]),

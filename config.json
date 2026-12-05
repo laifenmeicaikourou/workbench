@@ -23,7 +23,6 @@
       "record_items": [
         {"name": "工作"},
         {"name": "运动"},
-        {"name": "闲鱼"},
         {"name": "看书"},
         {"name": "学习", "indent": true}
       ],
