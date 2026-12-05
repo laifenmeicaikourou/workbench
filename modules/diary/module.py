@@ -2,7 +2,7 @@
 
 段落格式照用户现有文档还原（2026-12-05 核对）：
     2026年9月22日 星期二          Heading1 / 加粗 18pt Arial
-    实时客观记录：                 加粗 微软雅黑 10.5
+    客观事实记录：                 加粗 微软雅黑 10.5
     工作： xxx                    加粗 微软雅黑 10.5
     （学习条目带制表符缩进）
     空行
@@ -38,7 +38,7 @@ def _date_text(raw: str) -> str:
 def _layout(cfg: dict) -> dict:
     mc = module_cfg(cfg, "diary")
     return {
-        "record_label": mc.get("record_label") or "实时客观记录：",
+        "record_label": mc.get("record_label") or "客观事实记录：",
         "items": list(mc.get("record_items") or [{"name": "工作"}, {"name": "运动"},
                                                  {"name": "看书"},
                                                  {"name": "学习", "indent": True}]),

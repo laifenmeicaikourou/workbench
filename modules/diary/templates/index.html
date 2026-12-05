@@ -53,7 +53,7 @@
 <div class="wrap">
   <a class="back" href="/">← 返回工作台</a>
   <h1>日记</h1>
-  <p class="sub">按您文档的现有格式：实时客观记录 + 四段反思，提交后追加到文档末尾</p>
+  <p class="sub">按您文档的现有格式：客观事实记录 + 四段反思，提交后追加到文档末尾</p>
 
   <div class="bar">
     <div class="row"><span class="t" id="remind">加载中…</span><span class="p" id="pending"></span></div>
@@ -98,7 +98,7 @@ const ITEMS = (MODULE_CFG.record_items && MODULE_CFG.record_items.length)
   ? MODULE_CFG.record_items : [{name:"工作"},{name:"运动"},{name:"看书"},{name:"学习",indent:true}];
 const REFLS = (MODULE_CFG.reflections && MODULE_CFG.reflections.length)
   ? MODULE_CFG.reflections : ["情绪感受","观察与细节捕捉","思考与反思","后续行动/代办启发"];
-const RECORD_LABEL = MODULE_CFG.record_label || "实时客观记录：";
+const RECORD_LABEL = MODULE_CFG.record_label || "客观事实记录：";
 const docLink = document.getElementById("doclink");
 if (MODULE_CFG.doc_url) docLink.href = MODULE_CFG.doc_url;
 
