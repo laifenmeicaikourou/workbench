@@ -117,7 +117,7 @@ def handle_submit(cfg: dict, payload: dict) -> dict:
     result = {"id": rec_id, "saved": f"data/diary/inbox/{rec_id}.json", "synced": False}
     try:
         blocks = build_blocks(cfg, date_line, items, reflections)
-        info = td.append_entry(cfg, file_id, blocks)
+        info = td.append_entry(cfg, file_id, blocks, body_fmt=BODY_FMT)
         storage.mark_record("diary", rec_id, status="synced",
                             synced_at=datetime.now().isoformat(timespec="seconds"))
         storage.move_record("diary", rec_id, storage.INBOX, storage.SYNCED)
@@ -167,7 +167,7 @@ def handle_sync(cfg: dict, payload: dict) -> dict:
         try:
             blocks = build_blocks(cfg, rec["date_text"], rec.get("items") or {},
                                   rec.get("reflections") or {})
-            td.append_entry(cfg, file_id, blocks)
+            td.append_entry(cfg, file_id, blocks, body_fmt=BODY_FMT)
             storage.mark_record("diary", rec["id"], status="synced",
                                 synced_at=datetime.now().isoformat(timespec="seconds"))
             storage.move_record("diary", rec["id"], storage.INBOX, storage.SYNCED)
