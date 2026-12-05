@@ -1,0 +1,22 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8765
+  },
+  "reminders": {
+    "diary": "21:00"
+  },
+  "modules": {
+    "diary": {
+      "enabled": true,
+      "title": "日记",
+      "doc_url": "https://docs.qq.com/doc/DRGVkUmt3bEVTdnJL",
+      "file_id": "DRGVkUmt3bEVTdnJL",
+      "sections": ["工作", "运动", "小红书", "闲鱼"]
+    }
+  },
+  "tencent_docs": {
+    "python": "python",
+    "skill_dir": ""
+  }
+}

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日记 · 工作台</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--line:#e5e7eb;--ink:#1f2328;--muted:#6b7280;--accent:#1f4837;--ok:#0f6b4f;--warn:#9a5b00}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.65}
+  .wrap{max-width:760px;margin:0 auto;padding:36px 20px 64px}
+  a.back{color:var(--muted);text-decoration:none;font-size:13px}
+  a.back:hover{color:var(--ink)}
+  h1{font-size:21px;margin:14px 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 22px}
+  .bar{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin-bottom:18px}
+  .bar .row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+  .bar .t{font-size:14px}
+  .bar .p{font-size:12px;color:var(--muted);white-space:nowrap}
+  .bar a{color:var(--accent);font-size:13px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin-bottom:16px}
+  label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
+  input[type=date]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:#fff;color:inherit}
+  .sec{margin-top:16px}
+  .sec .hd{font-size:14px;margin-bottom:6px}
+  textarea{width:100%;min-height:64px;resize:vertical;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit}
+  textarea:focus,input:focus{outline:2px solid rgba(31,72,55,.18);border-color:#9ca3af}
+  .actions{display:flex;align-items:center;gap:12px;margin-top:20px}
+  button{font:inherit;padding:9px 20px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+  button.ghost{background:#fff;color:var(--accent)}
+  button:disabled{opacity:.55;cursor:not-allowed}
+  .hint{font-size:12px;color:var(--muted)}
+  .result{margin-top:14px;font-size:13px;padding:10px 12px;border-radius:8px;display:none}
+  .result.ok{display:block;background:#eff7f3;color:var(--ok)}
+  .result.err{display:block;background:#fdf4e6;color:var(--warn)}
+  .list{margin-top:6px}
+  .item{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:8px 0;border-bottom:1px dashed var(--line)}
+  .item:last-child{border-bottom:0}
+  .item .d{color:var(--muted)}
+  .empty{font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/">← 返回工作台</a>
+  <h1>日记</h1>
+  <p class="sub">四段写完提交，按您现有格式追加到腾讯文档末尾</p>
+
+  <div class="bar">
+    <div class="row"><span class="t" id="remind">加载中…</span><span class="p" id="pending"></span></div>
+    <div style="margin-top:6px"><a id="doclink" href="#" target="_blank" rel="noopener">打开在线文档</a></div>
+  </div>
+
+  <form class="card" id="form">
+    <label class="f" for="d">日期</label>
+    <input type="date" id="d">
+
+    <div id="secs"></div>
+
+    <div class="actions">
+      <button type="submit" id="btn">提交并写入文档</button>
+      <span class="hint">写不进文档时会先存本地，稍后可重试</span>
+    </div>
+    <div class="result" id="result"></div>
+  </form>
+
+  <div class="card">
+    <div class="row" style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <div style="font-size:14px">待同步队列</div>
+        <div class="hint">已存本地、还没进文档的记录</div>
+      </div>
+      <button class="ghost" type="button" id="syncBtn">立即同步</button>
+    </div>
+    <div class="list" id="list"></div>
+  </div>
+</div>
+
+<script>
+const MODULE_CFG = {{MODULE_CFG}};
+const SECTIONS = (MODULE_CFG.sections && MODULE_CFG.sections.length) ? MODULE_CFG.sections : ["工作","运动","小红书","闲鱼"];
+const docLink = document.getElementById("doclink");
+if (MODULE_CFG.doc_url) docLink.href = MODULE_CFG.doc_url;
+
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function pad(n){ return String(n).padStart(2,"0"); }
+document.getElementById("d").value = (() => { const t = new Date(); return `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`; })();
+
+const secsBox = document.getElementById("secs");
+secsBox.innerHTML = SECTIONS.map((s, i) => `
+  <div class="sec">
+    <div class="hd">${esc(s)}</div>
+    <textarea data-sec="${esc(s)}" rows="${s === "工作" ? 3 : 2}" placeholder="留空也可以，留空会写成「${esc(s)}：」"></textarea>
+  </div>`).join("");
+
+async function jfetch(url, opt) {
+  const r = await fetch(url, opt);
+  const data = await r.json().catch(() => ({ ok: false, error: "回包不是 JSON" }));
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+function showResult(ok, text) {
+  const box = document.getElementById("result");
+  box.className = "result " + (ok ? "ok" : "err");
+  box.textContent = text;
+}
+
+async function loadState() {
+  try {
+    const status = await jfetch("/api/status");
+    const mine = status.find(m => m.module === "diary");
+    if (mine) {
+      document.getElementById("remind").textContent = mine.text || "";
+      document.getElementById("pending").textContent = mine.pending ? `待同步 ${mine.pending} 条` : "全部已同步";
+    }
+  } catch (e) { document.getElementById("remind").textContent = "读取提醒失败：" + e.message; }
+  await loadPending();
+}
+
+async function loadPending() {
+  const box = document.getElementById("list");
+  try {
+    const rows = await jfetch("/api/diary/pending");
+    if (!rows.length) { box.innerHTML = '<div class="empty">暂无待同步记录</div>'; return; }
+    box.innerHTML = rows.map(r => {
+      const err = r.last_error ? ` · ${esc(r.last_error)}` : "";
+      return `<div class="item"><span>${esc(r.date_text)}</span><span class="d">${esc(err || "等待同步")}</span></div>`;
+    }).join("");
+  } catch (e) { box.innerHTML = `<div class="empty">读取失败：${esc(e.message)}</div>`; }
+}
+
+document.getElementById("form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const btn = document.getElementById("btn");
+  const sections = {};
+  let filled = 0;
+  document.querySelectorAll("textarea[data-sec]").forEach(t => {
+    sections[t.dataset.sec] = t.value.trim();
+    if (t.value.trim()) filled++;
+  });
+  if (!filled) { showResult(false, "四个段落都是空的，先写点什么"); return; }
+
+  btn.disabled = true; btn.textContent = "提交中…";
+  try {
+    const res = await jfetch("/api/diary/submit", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date: document.getElementById("d").value, sections })
+    });
+    if (res.synced) {
+      showResult(true, "已追加到腾讯文档末尾：" + (res.append && res.append.date ? res.append.date : ""));
+      document.querySelectorAll("textarea[data-sec]").forEach(t => t.value = "");
+    } else {
+      showResult(false, res.message + "（" + (res.error_hint || "原因未知") + "）");
+    }
+  } catch (e) {
+    showResult(false, "提交失败：" + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "提交并写入文档";
+    await loadState();
+  }
+});
+
+document.getElementById("syncBtn").addEventListener("click", async ev => {
+  const btn = ev.currentTarget;
+  btn.disabled = true; btn.textContent = "同步中…";
+  try {
+    const res = await jfetch("/api/diary/sync", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}"
+    });
+    showResult(res.failed.length === 0, res.message + (res.failed.length ? "：" + res.failed[0].error : ""));
+  } catch (e) {
+    showResult(false, "同步失败：" + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "立即同步";
+    await loadState();
+  }
+});
+
+loadState();
+</script>
+</body>
+</html>

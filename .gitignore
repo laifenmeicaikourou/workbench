@@ -1,0 +1,11 @@
+# 个人数据不入库（隐私）
+data/
+# 临时探测文件
+_probe_*.json
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+# 系统
+.DS_Store
+Thumbs.db

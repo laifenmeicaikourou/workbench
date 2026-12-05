@@ -1,0 +1,103 @@
+#!/usr/bin/env python
+"""个人工作台入口。
+
+用法：
+    python workbench.py serve            启动网页（默认 http://127.0.0.1:8765）
+    python workbench.py remind           打印当日提醒（可挂到系统计划任务）
+    python workbench.py status           查看各模块待同步情况
+    python workbench.py sync [模块名]     把待同步记录写回外部系统
+    python workbench.py doctor           检查环境与凭据
+"""
+from __future__ import annotations
+
+import sys
+
+from core import config, reminder, storage
+from core.registry import discover, enabled_modules
+
+try:  # Windows 控制台默认 GBK，中文会花屏
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+
+def cmd_serve() -> int:
+    from core import server
+    server.serve(config.load())
+    return 0
+
+
+def cmd_remind() -> int:
+    print(reminder.render_text(config.load()))
+    return 0
+
+
+def cmd_status() -> int:
+    cfg = config.load()
+    for item in reminder.status(cfg):
+        flag = f"待同步 {item['pending']} 条" if item.get("pending") else "无待同步"
+        print(f"[{item.get('time','--:--')}] {item['title']}：{flag}")
+    return 0
+
+
+def cmd_sync(target: str = "") -> int:
+    cfg = config.load()
+    mods = enabled_modules(cfg)
+    if target and target not in mods:
+        print(f"没有模块 {target}")
+        return 2
+    for name, spec in mods.items():
+        if target and name != target:
+            continue
+        fn = (spec.get("api") or {}).get("sync")
+        if not callable(fn):
+            print(f"{name}：该模块没有同步动作")
+            continue
+        res = fn(cfg, {})
+        print(f"{name}：{res.get('message')}")
+    return 0
+
+
+def cmd_doctor() -> int:
+    cfg = config.load()
+    print(f"Python      : {sys.version.split()[0]}")
+    print(f"配置文件    : {config.CONFIG_PATH}")
+
+    mods = discover()
+    active = enabled_modules(cfg)
+    print(f"已发现模块  : {', '.join(mods) or '无'}")
+    print(f"已启用模块  : {', '.join(active) or '无'}")
+
+    for name in active:
+        pending = len(storage.list_records(name, storage.INBOX))
+        print(f"  - {name}: 待同步 {pending} 条，数据目录 data/{name}/")
+
+    try:
+        from modules.diary import sync_tencent as td
+        info = td.doctor(cfg)
+        print(f"腾讯文档凭据: {'就绪' if info.get('ok') else '不可用'}"
+              f"（{info.get('skill_dir') or info.get('reason')}）")
+    except Exception as exc:
+        print(f"腾讯文档凭据: 检查失败 {exc}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    cmd = (argv[1] if len(argv) > 1 else "serve").lower()
+    rest = argv[2:]
+    if cmd == "serve":
+        return cmd_serve()
+    if cmd == "remind":
+        return cmd_remind()
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "sync":
+        return cmd_sync(rest[0] if rest else "")
+    if cmd == "doctor":
+        return cmd_doctor()
+    print(__doc__)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
