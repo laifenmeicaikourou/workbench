@@ -42,11 +42,19 @@ def discover() -> dict[str, dict]:
 
 
 def enabled_modules(cfg: dict) -> dict[str, dict]:
-    """按 config.json 的 enabled 开关过滤。"""
+    """按 config.json 的 enabled 开关过滤。
+
+    顺序也跟 config 走（写在前面的先出现，没写的排后面）——
+    首页卡片怎么排，改 config 里的先后就行，不用动代码。
+    """
     mods = discover()
+    conf = cfg.get("modules") or {}
+    order = list(conf.keys())
     active = {}
-    for name, spec in mods.items():
-        flag = ((cfg.get("modules") or {}).get(name) or {}).get("enabled", True)
-        if flag:
+    for name in order + [n for n in mods if n not in order]:
+        spec = mods.get(name)
+        if not isinstance(spec, dict):
+            continue
+        if (conf.get(name) or {}).get("enabled", True):
             active[name] = spec
     return active

@@ -18,11 +18,6 @@
     }
   ],
   "modules": {
-    "money": {
-      "enabled": true,
-      "title": "记账",
-      "desc": "22:00 提醒记账；想记可以记一笔，账目多数时候记在您自己的软件里"
-    },
     "diary": {
       "enabled": true,
       "title": "日记",
@@ -52,10 +47,20 @@
         "后续行动/代办启发"
       ]
     },
+    "money": {
+      "enabled": true,
+      "title": "记账",
+      "desc": "22:00 提醒记账；想记可以记一笔，账目多数时候记在您自己的软件里"
+    },
     "tech": {
       "enabled": true,
-      "title": "科技情报",
-      "desc": "微博/抖音/头条/百度四家热搜（多平台同榜高亮）+ DeepSeek/千问/Kimi 等国产厂商动态 + GitHub 日 / 周 / 月热门 + AI 动态；点开才联网，不占别的提醒"
+      "title": "科技热点",
+      "desc": "微博/抖音/头条/百度四家热搜里的科技条目（多平台同榜高亮）+ DeepSeek/千问/Kimi/豆包等国产厂商动态 + AI 动态；点开才联网，不占别的提醒"
+    },
+    "github": {
+      "enabled": true,
+      "title": "GitHub 热门",
+      "desc": "官方 Trending 日 / 周 / 月涨星榜，中英文简介对照；和科技热点共用一份缓存，点开才联网"
     },
     "csdn": {
       "enabled": false,

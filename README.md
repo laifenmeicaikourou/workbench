@@ -3,7 +3,8 @@
 模块化本地工作台。每个功能一个模块，各模块数据物理隔离，新增功能只需加目录、不改核心。
 
 当前模块：**日记**（五段式表单 → 追加到腾讯文档末尾）、**记账**（22:00 提醒 + 想记就记一笔）、
-**科技情报**（四家热搜 + 国产厂商动态 + GitHub 日/周/月热门 + AI 动态，点开才联网）。
+**科技热点**（四家热搜里的科技条目 + 国产厂商动态 + AI 动态）、**GitHub 热门**（官方 Trending 日/周/月涨星榜），
+后两个都点开才联网。首页上这两块各自铺一块「今日前 5 条」，不用点进去就知道今天有没有货。
 CSDN 文章不接平台接口，首页只放一个跳转入口（点了直达创建中心，见下文「边界」），
 同时以 `standalone_reminders` 的方式进入每日提醒。
 
@@ -43,13 +44,13 @@ python workbench.py backup list # 看现有备份清单
 想让别的琐事也出现在这里，往 `config.json` 的 `standalone_reminders` 加一条即可
 （`key` / `title` / `time` / `text` / `href` 五个字段，不需要写模块）。
 
-## 科技情报（国产厂商 + GitHub 热门 + AI 动态）
+## 科技热点（热搜 + 国产厂商 + AI 动态）
 
-打开首页「科技情报」卡片进 `/modules/tech/`，六块内容：**科技热搜 · 国产厂商动态 · 今日热门 · 本周热门 · 本月热门 · AI 动态**，
-每条先中文、下一行浅色英文原文，正好对照着学英语。
+打开首页「科技热点」卡片进 `/modules/tech/`，三块内容：**科技热搜 · 国产厂商动态 · AI 动态**。
+GitHub 日 / 周 / 月榜已经拆成独立模块（见下一节），但两边共享同一份抓取结果。
 
 **联网只发生在点「抓取最新」那一刻**，其余时候读本地缓存（`data/tech/cache.json`），
-页面不联网也能看上次结果。抓一次约 15 秒。
+页面不联网也能看上次结果。抓一次约 15 秒（热搜 + 厂商 + 资讯 + 三份 GitHub 榜一起抓）。
 
 | 数据 | 来源 | 说明 |
 |---|---|---|
@@ -58,9 +59,6 @@ python workbench.py backup list # 看现有备份清单
 | 国产厂商动态 | `hf-mirror.com` 按厂商账号查模型库 | 免费公开接口，直连不用代理 |
 | 全球趋势榜里的国产模型 | 同上（`sort=trendingScore`） | 看国产模型排世界第几 |
 | WorkBuddy 版本 | `workbuddy.cn/docs/workbuddy/Changelog` | 官方更新日志页，解析版本号 + 日期 |
-| 今日 / 本周 / 本月热门 | `github.com/trending?since=daily\|weekly\|monthly` | 官方榜单页，口径就是「这个周期涨星最多」 |
-| 热门榜兜底 | GitHub Search API | trending 打不开时顶上，口径退化成「近 N 天新建」 |
-| 项目说明 | 仓库 description | 读取时按英文原文配对中文译文 |
 | AI 动态（中文） | 量子位、新智元 | 新智元实测可直连 |
 | AI 动态（英文） | Google DeepMind、Hugging Face、OpenAI、The Decoder、TechCrunch AI、The Verge AI、Ars Technica AI、Hacker News | 都是 AI 专属源，不用再靠标题关键词硬筛 |
 
@@ -110,18 +108,6 @@ GitHub 上也只发归档用的 release（`deepseek-ai/DeepSeek-V3` 的 release 
 官方一手（DeepMind / Hugging Face / OpenAI）+ AI 垂直（The Decoder / 量子位 / 新智元），
 Hacker News 也改成 `hnrss.org/newest?q=AI&points=100` 按分数筛，不再从首页帖子里过滤。
 
-**口径变了**：以前是「最近 24 小时新建、星数最多」，漏掉老项目爆火。现在直接读官方 Trending 页，
-页面自带 `+1,171 stars today` 这种周期涨星数，`bitcoin/bitcoin` 今天涨 276 星、`anthropics/skills`
-本月涨 1.7 万星都能看见。每条右侧显示「语言 · +涨星 · 总星 · fork」。
-
-**前提是本地代理**：GitHub 没有开放 Trending 的 JSON 接口，只有这个网页，而 `github.com` 主站
-本机直连 21 秒超时（`api.github.com` 反而通）。所以程序会依次探 7897 / 7890 / 10809 / 1080 和直连，
-探通哪个就记住到 `data/tech/proxy-state.json`，翻译和英文 RSS 也顺带用上。代理没开时自动退回
-Search API，页面标题旁会标「接口兜底」，不装没事。
-
-**质量门槛**：走 trending 时榜单已被官方按涨星筛过，只拦外挂/破解/「免费 AI API」这类关键词；
-走 Search API 兜底时筛得更狠（星数 < 30、空壳、SEO 堆砌描述一律剔）。宁可少几条，也不给您看垃圾。
-
 **中文译文**来自 MyMemory 免费接口，匿名每天约 5000 字符额度：用完就只显示英文并在页面顶部说明，
 第二天自动恢复，不假装翻过。两个坑记在这：`de=` 参数必须是合法邮箱（假域名会被 403
 INVALID EMAIL PROVIDED 直接拒），且**翻译必须直连、不能走代理**（匿名额度按出口 IP 算，
@@ -130,6 +116,37 @@ INVALID EMAIL PROVIDED 直接拒），且**翻译必须直连、不能走代理*
 
 **抓取失败不会覆盖旧数据**：三榜各自独立，哪块没抓到就沿用上次结果并在页面说明；90 秒内连点会被拦住，
 免得把接口打毛。
+
+## GitHub 热门（日 / 周 / 月涨星榜）
+
+`/modules/github/`，三块：**今日热门 · 本周热门 · 本月热门**，每条显示「语言 · +涨星 · 总星 · fork」，
+下面一行中文简介、再一行浅色英文原文，对照着看。页面底部另附「全球趋势榜里的国产模型」，
+一眼看出国内模型排到世界第几。
+
+| 数据 | 来源 | 说明 |
+|---|---|---|
+| 今日 / 本周 / 本月热门 | `github.com/trending?since=daily\|weekly\|monthly` | 官方榜单页，口径就是「这个周期涨星最多」 |
+| 热门榜兜底 | GitHub Search API | trending 打不开时顶上，口径退化成「近 N 天新建」 |
+| 全球趋势榜里的国产模型 | `hf-mirror.com`（`sort=trendingScore`） | 免费公开接口，直连不用代理 |
+| 项目说明 | 仓库 description | 读取时按英文原文配对中文译文 |
+
+**口径变了**：以前是「最近 24 小时新建、星数最多」，漏掉老项目爆火。现在直接读官方 Trending 页，
+页面自带 `+1,171 stars today` 这种周期涨星数，`bitcoin/bitcoin` 今天涨 276 星、`anthropics/skills`
+本月涨 1.7 万星都能看见。
+
+**前提是本地代理**：GitHub 没有开放 Trending 的 JSON 接口，只有这个网页，而 `github.com` 主站
+本机直连 21 秒超时（`api.github.com` 反而通）。所以程序会依次探 7897 / 7890 / 10809 / 1080 和直连，
+探通哪个就记住到 `data/tech/proxy-state.json`。代理没开时自动退回 Search API，
+页面副标题旁会标「接口兜底」，不装没事。
+
+**质量门槛**：走 trending 时榜单已被官方按涨星筛过，只拦外挂/破解/「免费 AI API」这类关键词；
+走 Search API 兜底时筛得更狠（星数 < 30、空壳、SEO 堆砌描述一律剔）。宁可少几条，也不给您看垃圾。
+
+**两个页面共用一份抓取**：GitHub 模块不自己抓数据，它读的是 `data/tech/cache.json`，
+刷新也是转手交给科技热点的抓取函数。这么做的原因有两条 —— Trending 一天点几次就会被限流，
+两份缓存还会出现「科技热点说日榜 10 个、GitHub 页说 0 个」这种自相矛盾。
+代价是点任一页的「抓取最新」都会把另一块也刷了（几十 KB 的事），换来两边永远是同一时刻的数据；
+90 秒连点保护、抓取失败沿用上次结果这两条也一样共享。
 
 ## 每天自动提醒（任务计划程序，配一次就够）
 
@@ -260,7 +277,7 @@ data/diary/backup/local-<日期时间>.jsonl  本地记录原样，一条记录�
   （`external_url` → `mp.csdn.net/mp_blog/manage/article`），点开直达草稿箱，发布在 CSDN 网页上点。
   提醒项里的「CSDN 文章」也只落到这个链接，同样不碰登录态。
 - **GitHub 没有 Trending 的 JSON 接口**，只有 `github.com/trending` 这个网页，而主站本机直连
-  21 秒超时（`api.github.com` 反而通）。所以科技情报改为**走本地代理爬这个页面**（依次探
+  21 秒超时（`api.github.com` 反而通）。所以 GitHub 这块**走本地代理爬这个页面**（依次探
   7897 / 7890 / 10809 / 1080 和直连，探通即记住），拿到的是官方口径的周期涨星数；
   代理全不通时退回 Search API 的「近 N 天新建 + 星数排序」，页面标题旁标「接口兜底」。
   爬网页的固有代价：GitHub 一改版，解析规则就得跟着修（2026-12-06 实测 11/15/17 条、字段 0 缺失）。

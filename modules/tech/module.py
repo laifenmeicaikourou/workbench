@@ -1,4 +1,7 @@
-"""科技情报：GitHub 日 / 周 / 月热门项目 + AI 动态，中英文对照。
+"""科技热点：四家热搜里的科技条目 + 国产厂商模型动态 + AI 动态。
+
+GitHub 日 / 周 / 月涨星榜仍在这里一并抓（代理、兜底、翻译、缓存都在这一处），
+但展示拆到了 modules/github —— 那个模块只做切片，不重复联网。
 
 只在用户点「抓取最新」时联网（POST /api/tech/refresh），结果落
 data/tech/cache.json；页面读缓存，不重复打接口。
@@ -1106,8 +1109,8 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
 
 MODULE = {
     "name": "tech",
-    "title": "科技情报",
-    "desc": "GitHub 日 / 周 / 月热门项目 + AI 动态，中英文对照；点开才联网",
+    "title": "科技热点",
+    "desc": "微博 / 抖音 / 头条 / 百度四家热搜里的科技条目（2 家以上同榜排前并高亮）+ 国产厂商模型动态 + AI 动态；点开才联网",
     "default_time": "手动",
     "api": {"feed": load, "refresh": refresh},
 }
