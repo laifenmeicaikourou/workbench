@@ -19,6 +19,7 @@ from datetime import date, datetime
 from core import storage
 from core.config import module_cfg
 
+from . import sync_openapi as oa
 from . import sync_tencent as td
 
 WEEKDAYS = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
@@ -85,6 +86,29 @@ def build_blocks(cfg: dict, date_line: str, items: dict, reflections: dict) -> l
 
 
 # ---------------- 动作 ----------------
+
+
+def _append_with_fallback(cfg: dict, file_id: str, blocks: list[dict]) -> dict:
+    """先走格式完整的主通道，不通再走开放平台兜底（只保文字）。
+
+    为什么要有兜底：主通道吃的是宿主会话凭据，凭据一失效就会哑掉；
+    而开放平台那套用自己的三件套鉴权，不依赖会话。代价是设不了字体和字号，
+    所以只在主通道失败时用——宁可格式差一点，也别让记录卡在本地。
+    """
+    try:
+        info = td.append_entry(cfg, file_id, blocks, body_fmt=BODY_FMT)
+        info["channel"] = "mcp"
+        return info
+    except Exception as primary:
+        primary_hint = td.humanize(primary)
+        try:
+            info = oa.append_entry(cfg, blocks)
+        except Exception as backup:
+            raise RuntimeError(f"{primary_hint}；备用通道也没成（{oa.humanize(backup)}）") from backup
+        info["degraded"] = True
+        info["primary_error"] = primary_hint
+        return info
+
 def handle_submit(cfg: dict, payload: dict) -> dict:
     raw_date = (payload.get("date") or "").strip()
     try:
@@ -117,12 +141,19 @@ def handle_submit(cfg: dict, payload: dict) -> dict:
     result = {"id": rec_id, "saved": f"data/diary/inbox/{rec_id}.json", "synced": False}
     try:
         blocks = build_blocks(cfg, date_line, items, reflections)
-        info = td.append_entry(cfg, file_id, blocks, body_fmt=BODY_FMT)
+        info = _append_with_fallback(cfg, file_id, blocks)
         storage.mark_record("diary", rec_id, status="synced",
-                            synced_at=datetime.now().isoformat(timespec="seconds"))
+                            synced_at=datetime.now().isoformat(timespec="seconds"),
+                            channel=info.get("channel"),
+                            degraded=bool(info.get("degraded")))
         storage.move_record("diary", rec_id, storage.INBOX, storage.SYNCED)
+        if info.get("degraded"):
+            msg = "已写入腾讯文档（走的备用通道：文字完整，字体字号可能和原档不一致）"
+        else:
+            msg = "已追加到腾讯文档末尾"
         result.update(synced=True, append={"date": date_line, "paragraphs": len(info["paragraphs"])},
-                      message="已追加到腾讯文档末尾")
+                      channel=info.get("channel"), degraded=bool(info.get("degraded")),
+                      message=msg)
     except Exception as exc:
         hint = td.humanize(exc)
         storage.mark_record("diary", rec_id, status="pending", last_error=hint)
@@ -169,17 +200,23 @@ def handle_sync(cfg: dict, payload: dict) -> dict:
         try:
             blocks = build_blocks(cfg, rec["date_text"], rec.get("items") or {},
                                   rec.get("reflections") or {})
-            td.append_entry(cfg, file_id, blocks, body_fmt=BODY_FMT)
+            info = _append_with_fallback(cfg, file_id, blocks)
             storage.mark_record("diary", rec["id"], status="synced",
-                                synced_at=datetime.now().isoformat(timespec="seconds"))
+                                synced_at=datetime.now().isoformat(timespec="seconds"),
+                                channel=info.get("channel"),
+                                degraded=bool(info.get("degraded")))
             storage.move_record("diary", rec["id"], storage.INBOX, storage.SYNCED)
-            done.append({"id": rec["id"], "date": rec["date_text"]})
+            done.append({"id": rec["id"], "date": rec["date_text"],
+                         "channel": info.get("channel"), "degraded": bool(info.get("degraded"))})
         except Exception as exc:
             hint = td.humanize(exc)
             storage.mark_record("diary", rec["id"], last_error=hint)
             failed.append({"id": rec["id"], "date": rec.get("date_text"), "error": hint})
             break  # 连续失败通常是凭据问题，停下别硬刷
+    degraded = [d for d in done if d.get("degraded")]
     msg = f"同步成功 {len(done)} 条，失败 {len(failed)} 条"
+    if degraded:
+        msg = f"同步 {len(done)} 条，其中 {len(degraded)} 条走的备用通道（文字在，字体字号可能不一致）"
     if done:
         td.record_success()
     if failed:
@@ -190,12 +227,19 @@ def handle_sync(cfg: dict, payload: dict) -> dict:
 def capability(cfg: dict, payload: dict) -> dict:
     """本进程现在能不能写腾讯文档；不能就明说原因，别让人对着报错猜。"""
     info = td.probe(cfg)
+    backup = oa.probe(cfg)
     pending = len(storage.list_records("diary", storage.INBOX))
     meta = td.cred_meta()
     info.update(pending=pending, cred_exported_at=meta.get("exported_at"),
-                last_ok=meta.get("last_ok"))
+                last_ok=meta.get("last_ok"),
+                backup_can_write=backup.get("can_write"),
+                backup_hint=backup.get("hint"),
+                backup_reason=backup.get("reason"))
     if info["can_write"]:
-        info["note"] = ""
+        info["note"] = "" if backup.get("can_write") else "主通道正常；备用通道不可用（不影响使用，少了层保险）"
+    elif backup.get("can_write"):
+        info["note"] = (f"主通道现在不通（{info.get('hint')}），提交会自动改走备用通道："
+                        f"文字不丢，但字体字号可能和原档不一致")
     else:
         note = "现在提交仍会保存到本地待同步队列，等管家在会话里执行一次同步就会写进文档。"
         exported = meta.get("exported_at")

@@ -8,6 +8,8 @@
     python workbench.py sync [模块名]     把待同步记录写回外部系统
     python workbench.py doctor           检查环境与凭据
     python workbench.py save-cred        把当前会话凭据存到本地（供独立启动的服务用）
+    python workbench.py save-openapi <Client-Id> <Access-Token> <Open-Id>
+                                         存开放平台三件套（备用通道，Token 30 天到期换一次）
     python workbench.py autosync         有积压就同步一次（管家进会话先跑）
 """
 from __future__ import annotations
@@ -115,6 +117,17 @@ def cmd_save_cred() -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_save_openapi(rest: list[str]) -> int:
+    """保存开放平台三件套（Client-Id / Access-Token / Open-Id），供备用通道用。"""
+    from modules.diary import sync_openapi as oa
+    if len(rest) < 3:
+        print("用法：python workbench.py save-openapi <Client-Id> <Access-Token> <Open-Id>")
+        return 1
+    res = oa.save_credentials(rest[0], rest[1], rest[2])
+    print(res.get("message"))
+    return 0 if res.get("ok") else 1
+
+
 def main(argv: list[str]) -> int:
     cmd = (argv[1] if len(argv) > 1 else "serve").lower()
     rest = argv[2:]
@@ -130,6 +143,8 @@ def main(argv: list[str]) -> int:
         return cmd_doctor()
     if cmd == "save-cred":
         return cmd_save_cred()
+    if cmd == "save-openapi":
+        return cmd_save_openapi(rest)
     if cmd == "autosync":
         return cmd_autosync()
     print(__doc__)

@@ -55,6 +55,9 @@
   "tencent_docs": {
     "python": "python",
     "skill_dir": "",
-    "batch_append_to_end": true
+    "batch_append_to_end": true,
+    "openapi": {
+      "file_id": "300000000$DedRkwlESvrK"
+    }
   }
 }

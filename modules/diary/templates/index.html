@@ -147,11 +147,17 @@ async function loadCapability() {
   const btn = document.getElementById("btn");
   try {
     const c = await jfetch("/api/diary/capability");
-    CAN_WRITE = !!c.can_write;
+    CAN_WRITE = !!c.can_write || !!c.backup_can_write;
     box.style.display = "block";
-    if (CAN_WRITE) {
+    if (c.can_write) {
       box.className = "cap ok";
-      box.textContent = "可以写入腾讯文档：提交后直接追加到文档末尾。";
+      box.textContent = "可以写入腾讯文档：提交后直接追加到文档末尾。"
+        + (c.backup_can_write ? "（备用通道已就绪）" : "");
+      if (!btn.disabled) btn.textContent = BTN_WRITE;
+    } else if (c.backup_can_write) {
+      box.className = "cap warn";
+      box.innerHTML = `<b>主通道不通，提交会走备用通道。</b>${esc(c.hint)}<br>`
+        + "照样能写进文档、文字不丢；但备用通道设不了字体和字号，那一条的格式可能和原档不一致。";
       if (!btn.disabled) btn.textContent = BTN_WRITE;
     } else {
       box.className = "cap warn";
