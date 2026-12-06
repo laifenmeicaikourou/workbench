@@ -3,7 +3,7 @@
 模块化本地工作台。每个功能一个模块，各模块数据物理隔离，新增功能只需加目录、不改核心。
 
 当前模块：**日记**（五段式表单 → 追加到腾讯文档末尾）、**记账**（22:00 提醒 + 想记就记一笔）、
-**科技情报**（抖音科技热搜 + GitHub 日/周/月热门 + AI 动态，点开才联网）。
+**科技情报**（抖音科技热搜 + 国产厂商动态 + GitHub 日/周/月热门 + AI 动态，点开才联网）。
 CSDN 文章不接平台接口，首页只放一个跳转入口（点了直达创建中心，见下文「边界」），
 同时以 `standalone_reminders` 的方式进入每日提醒。
 
@@ -43,9 +43,9 @@ python workbench.py backup list # 看现有备份清单
 想让别的琐事也出现在这里，往 `config.json` 的 `standalone_reminders` 加一条即可
 （`key` / `title` / `time` / `text` / `href` 五个字段，不需要写模块）。
 
-## 科技情报（GitHub 热门 + AI 动态）
+## 科技情报（国产厂商 + GitHub 热门 + AI 动态）
 
-打开首页「科技情报」卡片进 `/modules/tech/`，五块内容：**科技热搜 · 今日热门 · 本周热门 · 本月热门 · AI 动态**，
+打开首页「科技情报」卡片进 `/modules/tech/`，六块内容：**科技热搜 · 国产厂商动态 · 今日热门 · 本周热门 · 本月热门 · AI 动态**，
 每条先中文、下一行浅色英文原文，正好对照着学英语。
 
 **联网只发生在点「抓取最新」那一刻**，其余时候读本地缓存（`data/tech/cache.json`），
@@ -54,11 +54,29 @@ python workbench.py backup list # 看现有备份清单
 | 数据 | 来源 | 说明 |
 |---|---|---|
 | 科技热搜 | 抖音热榜 `aweme/v1/web/hot/search/list` | 直连 JSON，不用登录、不用签名 |
+| 国产厂商动态 | `hf-mirror.com` 按厂商账号查模型库 | 免费公开接口，直连不用代理 |
+| 全球趋势榜里的国产模型 | 同上（`sort=trendingScore`） | 看国产模型排世界第几 |
+| WorkBuddy 版本 | `workbuddy.cn/docs/workbuddy/Changelog` | 官方更新日志页，解析版本号 + 日期 |
 | 今日 / 本周 / 本月热门 | `github.com/trending?since=daily\|weekly\|monthly` | 官方榜单页，口径就是「这个周期涨星最多」 |
 | 热门榜兜底 | GitHub Search API | trending 打不开时顶上，口径退化成「近 N 天新建」 |
 | 项目说明 | 仓库 description | 读取时按英文原文配对中文译文 |
 | AI 动态（中文） | 量子位、新智元 | 新智元实测可直连 |
 | AI 动态（英文） | Google DeepMind、Hugging Face、OpenAI、The Decoder、TechCrunch AI、The Verge AI、Ars Technica AI、Hacker News | 都是 AI 专属源，不用再靠标题关键词硬筛 |
+
+**国产厂商动态这块的来由**：国内厂商官网全都不给订阅源——DeepSeek 新闻页、千问博客、Kimi 研究博客
+都是前端渲染，程序读不到正文；Kimi 的 `feed.xml` / `rss.xml` 返回 200 但内容是网页，是**假 feed**。
+GitHub 上也只发归档用的 release（`deepseek-ai/DeepSeek-V3` 的 release 是「created for archival purposes」）。
+唯一稳定的一手信号是 **Hugging Face 模型库**：国内厂商发新模型，第一站几乎都在这儿。
+
+覆盖 8 家：DeepSeek、千问 Qwen、Kimi、智谱 GLM、MiniMax、字节 Seed、腾讯混元、WorkBuddy。
+
+**筛选逻辑（踩过两个坑才定下来）**：只按 `lastModified` 取最新，会把当天新建、0 下载 1 个赞的实验仓库
+（`tencent/WeMM-Decision-35B-A3B` 就是）当成「腾讯刚发大模型」，是误报；只按 `likes` 排又永远显示半年前的老模型。
+所以**先过热门槛（30 赞或 2000 下载），再在达标的里面取最新**。一家全是冷门仓库时才退回最新那个，标「小仓库」。
+超过 30 天没动静的整行变淡，一眼看出谁在躺平。
+
+**免费且不依赖代理**：模型接口走 `hf-mirror.com`（社区做的国内加速站，公开只读，不用 key、不花钱），
+直连就通；镜像挂了自动切官方 `huggingface.co`（要代理），链接也跟着切，不给打不开的地址。
 
 **科技热搜这块先说清**：热搜反映的是**大众关注度**，科技天然是少数派。实测 2026-12-06 当天，
 抖音热榜 49 条里科技类是 **0 条**（微博 51 条里 2 条、头条 50 条里 2 条、百度 51 条里 0 条）。

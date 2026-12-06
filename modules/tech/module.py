@@ -48,6 +48,30 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 TRENDING = "https://github.com/trending?since={}"
 GITHUB_SEARCH = "https://api.github.com/search/repositories"
 MYMEMORY = "https://api.mymemory.translated.net/get"
+
+# 国产厂商动态：模型走 Hugging Face 模型库。
+# 实测 2026-12-06：官方 huggingface.co 要代理；国内镜像 hf-mirror.com 直连就通，
+# 而且是公开只读接口，不用注册、不用 key、不花钱。先试镜像，镜像挂了再走官方（带代理）。
+HF_MIRROR = "https://hf-mirror.com/api/models"
+HF_OFFICIAL = "https://huggingface.co/api/models"
+# WorkBuddy 官方更新日志（公开页面，直连可读，能解析出版本号 + 日期）
+WB_CHANGELOG = "https://www.workbuddy.cn/docs/workbuddy/Changelog"
+
+# 显示名 / Hugging Face 组织账号。国内厂商发新模型第一站几乎都在这儿。
+VENDORS = [
+    ("DeepSeek", "deepseek-ai"),
+    ("千问 Qwen", "Qwen"),
+    ("Kimi", "moonshotai"),
+    ("智谱 GLM", "zai-org"),
+    ("MiniMax", "MiniMaxAI"),
+    ("字节 Seed", "ByteDance-Seed"),
+    ("腾讯混元", "tencent"),
+]
+# 全球趋势榜里认这些账号算国产（含几家没单列的：智源、阶跃、零一、上海 AI Lab 等）
+CN_ORGS = {org.lower() for _, org in VENDORS} | {
+    "baai", "shanghai-ai-lab", "inclusionai", "stepfun-ai", "01-ai", "internlm",
+    "modelscope", "opengvlab", "idea-research", "rednote-hilab", "sensenova",
+}
 # 翻译接口明说「今天免费额度用完了」时才返回这个哨兵，别拿普通失败当额度用尽
 QUOTA_FLAG = "\x00quota"
 
@@ -472,6 +496,146 @@ def _news(limit: int = 16, proxy: str | None = None) -> list[dict]:
     return picked[:limit]
 
 
+# ---------------------------------------------------------------- 国产厂商动态
+def _num_cn(n: int) -> str:
+    """下载量这种数字要大白话：54 万比 538922 好读。"""
+    n = int(n or 0)
+    if n >= 100_000_000:
+        return f"{n / 100_000_000:.1f} 亿"
+    if n >= 10_000:
+        return f"{n / 10_000:.1f} 万"
+    return str(n)
+
+
+def _hf_models(query: str) -> tuple[list[dict], str]:
+    """先国内镜像（直连），镜像不行再官方（要代理）。返回 (模型列表, 实际用的站点)。
+
+    链接要跟着实际来源走：镜像通了点镜像，镜像挂了点官方，别给一个打不开的地址。
+    """
+    for base, px in ((HF_MIRROR, None), (HF_OFFICIAL, _known_proxy())):
+        try:
+            data = json.loads(_get(f"{base}?{query}", timeout=15, proxy=px))
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            continue
+        if isinstance(data, list) and data:
+            return data, base.split("/api/")[0]
+    return [], ""
+
+
+def _day_of(model: dict, key: str) -> date:
+    try:
+        return date.fromisoformat(str(model.get(key) or "")[:10])
+    except ValueError:
+        return date(1970, 1, 1)
+
+
+def _vendor_latest(display: str, org: str) -> dict:
+    """这家厂商最近一次「有分量」的动作。
+
+    排序踩过的两个坑（2026-12-06 实测）：
+    1. 只按 lastModified 取最新 —— 会抓到 0 下载、1 个赞的实验仓库
+       （tencent/WeMM-Decision-35B-A3B 就是当天新建、无人问津），当成「腾讯刚发大模型」是误报。
+    2. 只按 likes 排 —— 会永远显示半年前的老模型，看不到最近动作。
+    所以先过热门槛（30 赞或 2000 下载），再在达标的里面取最新。
+    一家全是冷门仓库时退回最新那个，并标 minor，页面上会注明是「小仓库」。
+    """
+    rows, site = _hf_models(f"author={urllib.parse.quote(org)}&sort=lastModified&direction=-1&limit=60")
+    if not rows:
+        return {"name": display, "org": org, "missing": True}
+    good = [m for m in rows
+            if (m.get("likes") or 0) >= 30 or (m.get("downloads") or 0) >= 2000]
+    minor = not good
+    top = max(good or rows, key=lambda m: _day_of(m, "lastModified"))
+    created, modified = _day_of(top, "createdAt"), _day_of(top, "lastModified")
+    # 建完没再动过 → 刚发的新模型；建了又改 → 更新已有模型
+    fresh = (modified - created).days <= 7
+    mid = str(top.get("id") or "")
+    return {
+        "name": display,
+        "org": org,
+        "missing": False,
+        "title": mid.split("/")[-1],
+        "full": mid,
+        "date": modified.isoformat(),
+        "created": created.isoformat(),
+        "fresh": fresh,
+        "minor": minor,
+        "kind": "发布新模型" if fresh else "更新模型",
+        "downloads": int(top.get("downloads") or 0),
+        "likes": int(top.get("likes") or 0),
+        "url": f"{site}/{mid}" if mid else "",
+    }
+
+
+def _workbuddy_latest() -> dict:
+    """WorkBuddy 没有模型仓库，走官方更新日志页面。"""
+    base = {"name": "WorkBuddy", "org": "workbuddy", "kind": "产品更新"}
+    try:
+        page = _get(WB_CHANGELOG, timeout=20, proxy=_known_proxy()).decode("utf-8", "ignore")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return {**base, "missing": True}
+    hits = re.findall(r"(\d+\.\d+\.\d+)\s*版本发布[^\d]{0,40}(\d{4}-\d{2}-\d{2})", page)
+    if not hits:
+        return {**base, "missing": True}
+    ver, day = max(hits, key=lambda x: x[1])
+    return {
+        **base,
+        "missing": False,
+        "title": f"{ver} 版本发布",
+        "full": "",
+        "date": day,
+        "fresh": True,
+        "downloads": 0,
+        "likes": 0,
+        "url": WB_CHANGELOG,
+    }
+
+
+def _cn_on_trending(limit: int = 6, scan: int = 60) -> list[dict]:
+    """全球趋势榜里挑出国产模型，看咱们排在世界第几。"""
+    rows, site = _hf_models(f"sort=trendingScore&direction=-1&limit={scan}")
+    out = []
+    for rank, m in enumerate(rows, 1):
+        mid = str(m.get("id") or "")
+        if mid.split("/")[0].lower() not in CN_ORGS:
+            continue
+        out.append({
+            "rank": rank,
+            "name": mid,
+            "likes": int(m.get("likes") or 0),
+            "url": f"{site}/{mid}" if mid else "",
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _vendors() -> tuple[list[dict], int]:
+    """八家一起查，顺带把「今天 / 近 7 天有动作」的挑出来。"""
+    jobs = [(disp, org, _vendor_latest) for disp, org in VENDORS]
+    rows: list[dict] = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futs = {pool.submit(fn, disp, org): (disp, org) for disp, org, fn in jobs}
+        futs[pool.submit(_workbuddy_latest)] = ("WorkBuddy", "workbuddy")
+        for fut in list(futs):
+            try:
+                rows.append(fut.result())
+            except Exception:  # noqa: BLE001
+                disp, org = futs[fut]
+                rows.append({"name": disp, "org": org, "missing": True})
+
+    for r in rows:   # 补上「几天前」和是否躺平
+        if r.get("missing"):
+            r["days"], r["ago"], r["stale"] = None, "没取到", False
+            continue
+        n = (date.today() - date.fromisoformat(r["date"])).days
+        r["days"] = n
+        r["ago"] = "今天" if n <= 0 else (f"{n} 天前" if n < 30 else f"{n} 天前")
+        r["stale"] = n >= 30         # 满一个月没动静就变灰
+    alive = len([r for r in rows if not r.get("missing") and (r.get("days") or 99) <= 7])
+    return rows, alive
+
+
 # ---------------------------------------------------------------- 翻译
 def _load_trans() -> dict:
     if not TRANS.exists():
@@ -594,6 +758,18 @@ def _fill_from_cache(data: dict) -> dict:
             n["title_zh"] = trans.get(n.get("title") or "", "")
         if not n.get("cn") and not n.get("title_zh"):
             missing += 1
+    # 「几天前」按今天重算：缓存里存的是抓取当天算的，隔天再看就不准了
+    for v in data.get("vendors") or []:
+        if v.get("missing") or not v.get("date"):
+            v["days"], v["ago"], v["stale"] = None, v.get("ago") or "没取到", False
+            continue
+        try:
+            n = (date.today() - date.fromisoformat(v["date"])).days
+        except ValueError:
+            continue
+        v["days"] = n
+        v["ago"] = "今天" if n <= 0 else f"{n} 天前"
+        v["stale"] = n >= 30
     if data.get("translate_quota_out") and not missing:
         data["translate_quota_out"] = False
     return data
@@ -610,6 +786,7 @@ def load(cfg: dict | None = None, payload: dict | None = None) -> dict:
     if not data:
         return {"ok": True, "empty": True, "fetched_at": "", "hot": [], "hot_total": 0,
                 "daily": [], "weekly": [], "monthly": [], "news": [],
+                "vendors": [], "vendors_alive": 0, "cn_trending": [],
                 "message": "还没抓过。点上面的「抓取最新」才会联网。"}
     data = _fill_from_cache(data)
     data["ok"] = True
@@ -690,6 +867,21 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
     if hot.get("error"):
         errors.append(hot["error"])
 
+    # 国产厂商动态：模型看 Hugging Face 镜像（免费、直连），WorkBuddy 看官方日志
+    vendors: list[dict] = []
+    alive = 0
+    cn_trending: list[dict] = []
+    try:
+        vendors, alive = _vendors()
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"国产厂商动态没抓成：{type(exc).__name__}")
+    if vendors and all(r.get("missing") for r in vendors):
+        errors.append("国产厂商动态一条都没取到（镜像和官方都不通）")
+    try:
+        cn_trending = _cn_on_trending()
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"全球趋势榜没抓成：{type(exc).__name__}")
+
     # 抓失败的那一块沿用上次结果，别把好数据覆盖成空
     old: dict = {}
     if CACHE.exists():
@@ -705,6 +897,10 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
         monthly, m_note = old["monthly"], "这次没抓到，沿用上次结果"
     if not news and (old.get("news") or []):
         news = old["news"]
+    if (not vendors or all(r.get("missing") for r in vendors)) and (old.get("vendors") or []):
+        vendors, alive = old["vendors"], old.get("vendors_alive") or 0
+    if not cn_trending and (old.get("cn_trending") or []):
+        cn_trending = old["cn_trending"]
 
     # 需要翻译的：三榜描述 > 英文资讯标题
     need = [p.get("desc") for p in daily + weekly + monthly if p.get("desc")]
@@ -734,6 +930,9 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
         "weekly": weekly,
         "monthly": monthly,
         "news": news,
+        "vendors": vendors,
+        "vendors_alive": alive,
+        "cn_trending": cn_trending,
         "daily_note": d_note,
         "weekly_note": w_note,
         "monthly_note": m_note,
@@ -747,7 +946,8 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
     payload_out["ok"] = True
     how = "官方 trending 榜" if source == "trending" else "GitHub 接口兜底（口径是最近新建）"
     payload_out["message"] = (
-        f"抓好了：热搜 {len(hot['items'])} · 日 {len(daily)} · 周 {len(weekly)}"
+        f"抓好了：热搜 {len(hot['items'])} · 厂商 {alive}/{len(vendors)} 家近 7 天有动作"
+        f" · 日 {len(daily)} · 周 {len(weekly)}"
         f" · 月 {len(monthly)} · 资讯 {len(news)}"
         f"（{how}）"
         + ("；中文翻译额度今天用完了，先看英文，明天自动恢复" if quota_out else "")

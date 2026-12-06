@@ -39,13 +39,28 @@
   .refbox[open] summary::before{content:"▾ "}
   .refbox summary:hover{color:var(--ink)}
   .refbox .hott{font-size:13px;font-weight:400;color:var(--muted)}
+  .vrow{display:grid;grid-template-columns:112px 1fr auto;align-items:baseline;gap:12px;
+        padding:10px 0;border-top:1px solid var(--line)}
+  .vrow:first-child{border-top:0;padding-top:2px}
+  .vname{font-size:13px;font-weight:600;color:var(--ink)}
+  .vact{font-family:var(--mono);font-size:13px;color:var(--ink);word-break:break-all}
+  .vact a{color:var(--ink);text-decoration:none}
+  .vact a:hover{color:var(--accent)}
+  .vmeta{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;text-align:right}
+  .vkind{font-family:var(--mono);font-size:10px;padding:0 4px;border-radius:3px;border:1px solid var(--line);
+         color:var(--muted);margin-left:8px;font-weight:400}
+  .vkind.new{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 32%,transparent)}
+  .vrow.idle .vname,.vrow.idle .vact,.vrow.idle .vmeta{opacity:.5}
+  .vtrend{font-size:12px;color:var(--muted);margin-top:12px;line-height:1.9}
+  .vtrend a{color:var(--ink);text-decoration:none;font-family:var(--mono);font-size:12px}
+  .vtrend a:hover{color:var(--accent)}
 </style></head><body>
 <div class="wrap">
   <div class="hdr">
     <div>
       <a class="back" href="/">← 工作台</a>
       <h1>科技情报</h1>
-      <p class="sub" id="sub">抖音科技热搜 · GitHub 日 / 周 / 月热门 · AI 动态</p>
+      <p class="sub" id="sub">抖音科技热搜 · 国产厂商动态 · GitHub 日 / 周 / 月热门 · AI 动态</p>
     </div>
     <div class="tools">
       <button class="ghost" id="theme" type="button">深浅</button>
@@ -63,6 +78,9 @@
       词表判断有个已知误差：标题只有一句话，「马斯克声援游行」这类会被挡掉，但冷门说法可能漏掉。<br>
       <b>GitHub 热门</b>来自官方 Trending 页（日 / 周 / 月三档），口径是「这个周期涨星最多」，
       老项目今天突然爆火也看得见。前提是本机得靠代理才打得开这个页面，代理没开时退回搜索接口，标题旁会标明。<br>
+      <b>国产厂商动态</b>看的是各家在 Hugging Face 上的模型仓库，走国内镜像，免费公开接口，不用开代理；
+      WorkBuddy 走官网更新日志。只认「有分量的发布」（30 赞或 2000 下载以上才算），
+      不然会把当天新建、无人问津的实验仓库当成大新闻。超过一个月没动静的会变淡。<br>
       <b>中文</b>来自免费翻译接口，每天额度有限，用完就只显示英文，第二天自动恢复，不会假装翻过。
     </div>
   </div>
@@ -70,6 +88,12 @@
   <div class="sec">
     <h2>科技热搜 <span class="cnt" id="cnt-hot"></span></h2>
     <div class="panel" id="hot"><div class="empty2">读取中…</div></div>
+  </div>
+
+  <div class="sec">
+    <h2>国产厂商动态 <span class="cnt" id="cnt-vendor"></span></h2>
+    <div class="panel" id="vendor"><div class="empty2">读取中…</div></div>
+    <div class="vtrend" id="cn-trend"></div>
   </div>
 
   <div class="sec">
@@ -170,6 +194,42 @@
     }).join("") + "</div>";
   }
 
+  function renderVendors(rows, alive, trend){
+    var box = el("vendor");
+    rows = rows || [];
+    el("cnt-vendor").textContent = rows.length
+      ? alive + " 家近 7 天有动作 · 各显示最近一次有分量的开源发布" : "";
+    el("cn-trend").innerHTML = (trend && trend.length)
+      ? "全球趋势榜里的国产模型：" + trend.map(function(x){
+          return '<a href="' + esc(x.url) + '" target="_blank" rel="noopener">#' +
+            x.rank + " " + esc(String(x.name).split("/").pop()) + "</a>";
+        }).join("　")
+      : "";
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty2">还没取到厂商动态，点「抓取最新」试一次</div>';
+      return;
+    }
+    box.innerHTML = rows.map(function(v){
+      if (v.missing) {
+        return '<div class="vrow idle"><span class="vname">' + esc(v.name) + '</span>' +
+               '<span class="vact">这次没取到</span><span class="vmeta"></span></div>';
+      }
+      var bits = [];
+      if (v.ago) bits.push(esc(v.ago));
+      if (v.downloads) bits.push(wan(v.downloads) + "下载");
+      else if (v.likes) bits.push(num(v.likes) + " 赞");
+      var tag = "";
+      if (v.minor) tag = '<span class="vkind">小仓库</span>';
+      else if (v.kind === "发布新模型") tag = '<span class="vkind new">新发布</span>';
+      else if (v.kind === "产品更新") tag = '<span class="vkind">产品</span>';
+      return '<div class="vrow' + (v.stale ? " idle" : "") + '">' +
+        '<span class="vname">' + esc(v.name) + '</span>' +
+        '<span class="vact"><a href="' + esc(v.url) + '" target="_blank" rel="noopener">' +
+          esc(v.title) + '</a>' + tag + '</span>' +
+        '<span class="vmeta">' + bits.join(" · ") + '</span></div>';
+    }).join("");
+  }
+
   function renderNews(rows){
     var box = el("news");
     el("cnt-news").textContent = rows && rows.length ? rows.length + " 条" : "";
@@ -191,6 +251,7 @@
   function paint(d){
     if (!d || d.empty) {
       renderHot([], 0, []);
+      renderVendors([], 0, []);
       renderRepos("daily", "cnt-daily", [], "", d && d.message ? esc(d.message) : "点右上角「抓取最新」");
       renderRepos("weekly", "cnt-weekly", [], "", "还没抓过");
       renderRepos("monthly", "cnt-monthly", [], "", "还没抓过");
@@ -202,6 +263,7 @@
     var via = d.proxy ? "（代理 " + esc(d.proxy.replace(/^http:\/\/127\.0\.0\.1:/, ":")) + "）" : "";
     el("sub").textContent = "上次抓取：" + (d.fetched_at || "—") + "　·　" + how + via;
     renderHot(d.hot, d.hot_total, d.hot_top);
+    renderVendors(d.vendors, d.vendors_alive, d.cn_trending);
     renderRepos("daily", "cnt-daily", d.daily, d.daily_note, "今天没有达标的新项目", "今日");
     renderRepos("weekly", "cnt-weekly", d.weekly, d.weekly_note, "这周没有达标的新项目", "本周");
     renderRepos("monthly", "cnt-monthly", d.monthly, d.monthly_note, "这个月没有达标的新项目", "本月");

@@ -55,7 +55,7 @@
     "tech": {
       "enabled": true,
       "title": "科技情报",
-      "desc": "抖音科技热搜 + GitHub 日 / 周 / 月热门 + AI 动态；点开才联网，不占别的提醒"
+      "desc": "抖音科技热搜 + DeepSeek/千问/Kimi 等国产厂商动态 + GitHub 日 / 周 / 月热门 + AI 动态；点开才联网，不占别的提醒"
     },
     "csdn": {
       "enabled": false,
