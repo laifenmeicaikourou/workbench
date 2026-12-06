@@ -7,6 +7,7 @@
     python workbench.py status           查看各模块待同步情况
     python workbench.py sync [模块名]     把待同步记录写回外部系统
     python workbench.py doctor           检查环境与凭据
+    python workbench.py save-cred        把当前会话凭据存到本地（供独立启动的服务用）
 """
 from __future__ import annotations
 
@@ -82,6 +83,14 @@ def cmd_doctor() -> int:
     return 0
 
 
+def cmd_save_cred() -> int:
+    """把当前会话的腾讯文档凭据存一份到本地，供双击启动的服务使用。"""
+    from modules.diary import sync_tencent as td
+    res = td.save_cred()
+    print(res.get("message"))
+    return 0 if res.get("ok") else 1
+
+
 def main(argv: list[str]) -> int:
     cmd = (argv[1] if len(argv) > 1 else "serve").lower()
     rest = argv[2:]
@@ -95,6 +104,8 @@ def main(argv: list[str]) -> int:
         return cmd_sync(rest[0] if rest else "")
     if cmd == "doctor":
         return cmd_doctor()
+    if cmd == "save-cred":
+        return cmd_save_cred()
     print(__doc__)
     return 1
 

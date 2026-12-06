@@ -16,6 +16,10 @@ from pathlib import Path
 
 SKILL_HINT = "tencentdocs"
 DEBUG_LOG = Path(__file__).resolve().parents[2] / "data" / "sync-debug.log"
+# 宿主会话凭据的本地副本：网页服务由双击 start.bat 启动时，环境里没有
+# CODEBUDDY_MCP_CONFIG，腾讯文档 CLI 会直接 ERROR:no_token。把凭据落在这个文件里，
+# 由 workbench.py save-cred 在会话内刷新，服务侧读出来注入子进程即可。
+CRED_FILE = Path(__file__).resolve().parents[2] / "data" / "mcp-config.json"
 
 # 英文/机器错误 → 人能看懂的一句话。原始信息附在括号里，便于排查但不影响阅读。
 MSG_NO_TOKEN = ("当前网页服务拿不到腾讯文档登录票据（说明它不是在工作台会话里启动的）。"
@@ -83,9 +87,25 @@ def _debug(msg: str) -> None:
         pass
 
 
-def _env_no_proxy() -> dict:
-    """去掉代理变量的环境副本。"""
-    return {k: v for k, v in os.environ.items() if k.lower() not in _PROXY_KEYS}
+def _build_env(strip_proxy: bool) -> dict | None:
+    """组装子进程环境：按需去代理 + 补上落盘的会话凭据。
+
+    返回 None 表示直接继承父进程环境（最省事，也是会话内调用的常态）。
+    """
+    env = dict(os.environ)
+    changed = False
+    if strip_proxy:
+        env = {k: v for k, v in env.items() if k.lower() not in _PROXY_KEYS}
+        changed = True
+    if not env.get("CODEBUDDY_MCP_CONFIG") and CRED_FILE.exists():
+        try:
+            cred = CRED_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            cred = ""
+        if cred:
+            env["CODEBUDDY_MCP_CONFIG"] = cred
+            changed = True
+    return env if changed else None
 
 
 def _python_path(cfg: dict) -> str:
@@ -119,15 +139,16 @@ def _run(cfg: dict, *args: str) -> tuple[int, str]:
         return 127, "ERROR:skill_not_found"
     py = _python_path(cfg)
 
-    code, out = _spawn(py, skill, tuple(args), None)
-    # 空回包 + 非零退出 = CLI 在 HTTP 层就失败，它在这条路上什么也不打印。
-    # 不管有没有代理，都清掉代理再试一次：这类失败多半出在本地网络环境上，
+    code, out = _spawn(py, skill, tuple(args), _build_env(False))
+    # 空回包 + 非零退出 = 子进程在请求前就挂了，它在这条路上什么也不打印。
+    # 不管有没有代理，都清掉代理再试一次：这类失败多半出在本地环境上，
     # 一次重试几乎没有代价，却能挡掉"服务被环境悄悄拖死"这类哑故障。
     if code != 0 and not out.strip():
         first = code
-        code, out = _spawn(py, skill, tuple(args), _env_no_proxy())
+        code, out = _spawn(py, skill, tuple(args), _build_env(True))
         _debug(f"{args[:2]} 空回包重试 first_exit={first} second_exit={code} "
                f"py={py} exists={Path(py).exists()} skill={skill} cwd={os.getcwd()} "
+               f"cred={'环境' if os.environ.get('CODEBUDDY_MCP_CONFIG') else ('文件' if CRED_FILE.exists() else '无')} "
                f"has_out={bool(out.strip())} out={out.strip()[:200]!r}")
     return code, out
 
@@ -159,6 +180,29 @@ def call(cfg: dict, service: str, tool: str, args: dict) -> dict:
         return json.loads(text)
     except json.JSONDecodeError:
         return {"_text": text}
+
+
+def save_cred() -> dict:
+    """把当前会话的凭据落到 data/mcp-config.json，供独立启动的服务使用。
+
+    只在助手会话里跑（那里环境带 CODEBUDDY_MCP_CONFIG）。凭据有时效，
+    过期后再跑一次即可。
+    """
+    raw = (os.environ.get("CODEBUDDY_MCP_CONFIG") or "").strip()
+    if not raw:
+        return {"ok": False, "message": "当前环境没有会话凭据，请在助手会话里运行本命令"}
+    try:
+        CRED_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CRED_FILE.write_text(raw, encoding="utf-8")
+        try:
+            CRED_FILE.chmod(0o600)
+        except OSError:
+            pass
+    except OSError as exc:
+        return {"ok": False, "message": f"写入失败：{exc}"}
+    return {"ok": True,
+            "message": f"凭据已保存（{CRED_FILE.stat().st_size} 字节）。"
+                       f"在有效期内，双击启动的服务也能直接同步；过期后重跑一次本命令"}
 
 
 def doctor(cfg: dict) -> dict:
