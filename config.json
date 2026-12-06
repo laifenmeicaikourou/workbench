@@ -55,7 +55,9 @@
     "csdn": {
       "enabled": false,
       "title": "CSDN 文章",
-      "desc": "提醒发布草稿箱里的文章；无官方发布接口，只做提醒与登记",
+      "desc": "点开就是 CSDN 文章管理，草稿箱在里面；发布还在 CSDN 网页上点",
+      "external_url": "https://mp.csdn.net/mp_blog/manage/article",
+      "external_label": "去 CSDN 草稿箱 →",
       "statuses": [
         "草稿",
         "已发布"

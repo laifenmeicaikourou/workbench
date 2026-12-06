@@ -216,10 +216,21 @@ def _index_page(cfg: dict) -> bytes:
     for name in ("money", "csdn"):
         spec = (cfg.get("modules") or {}).get(name) or {}
         title = spec.get("title") or name
-        if name not in enabled_modules(cfg) and not hidden(spec):
-            desc = spec.get("desc") or "这块还没打开"
-            cards.append(f'<div class="tile off"><div class="tt"><b>{title}</b><span>还没打开</span></div>'
-                         f'<p>{desc}</p><p class="hint" style="margin-top:auto;padding-top:10px">想用跟我说一声，打开就行</p></div>')
+        if name in enabled_modules(cfg) or hidden(spec):
+            continue
+        url = spec.get("external_url") or ""
+        if url:
+            # 外链卡片：不接平台接口，点了直接去官网那一页（凭据不用交给本机）
+            label = spec.get("external_label") or "去官网 →"
+            cards.append(
+                f'<a class="tile" href="{url}" target="_blank" rel="noopener">'
+                f'<div class="tt"><b>{title}</b><span>官网</span></div>'
+                f'<p>{(spec.get("desc") or "")}</p><span class="go">{label}</span></a>'
+            )
+            continue
+        desc = spec.get("desc") or "这块还没打开"
+        cards.append(f'<div class="tile off"><div class="tt"><b>{title}</b><span>还没打开</span></div>'
+                     f'<p>{desc}</p><p class="hint" style="margin-top:auto;padding-top:10px">想用跟我说一声，打开就行</p></div>')
     return INDEX_HTML.replace("<!--CARDS-->", "\n".join(cards)).encode("utf-8")
 
 
