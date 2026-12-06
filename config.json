@@ -20,6 +20,7 @@
       "doc_url": "https://docs.qq.com/doc/DRGVkUmt3bEVTdnJL",
       "file_id": "DRGVkUmt3bEVTdnJL",
       "record_label": "客观事实记录：",
+      "backup_keep": 30,
       "record_items": [
         {
           "name": "工作"

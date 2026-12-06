@@ -19,6 +19,7 @@ from datetime import date, datetime
 from core import storage
 from core.config import module_cfg
 
+from . import backup
 from . import sync_openapi as oa
 from . import sync_tencent as td
 
@@ -100,18 +101,24 @@ def _append_with_fallback(cfg: dict, file_id: str, blocks: list[dict]) -> dict:
     而开放平台那套用自己的三件套鉴权，不依赖会话。代价是设不了字体和字号，
     所以只在主通道失败时用——宁可格式差一点，也别让记录卡在本地。
     """
+    # 改远端之前先留底：每天第一次写入前自动打一份线上全文 + 本地副本。
+    # 这个钩子内部吞掉所有异常，备份失败绝不拦写入。
+    snapshot = backup.ensure_daily(cfg)
+
     try:
         info = td.append_entry(cfg, file_id, blocks, body_fmt=BODY_FMT)
         info["channel"] = "mcp"
+        info["backup"] = "" if snapshot.get("skipped") else snapshot.get("message", "")
         return info
     except Exception as primary:
         primary_hint = td.humanize(primary)
         try:
             info = oa.append_entry(cfg, blocks)
-        except Exception as backup:
-            raise RuntimeError(f"{primary_hint}；备用通道也没成（{oa.humanize(backup)}）") from backup
+        except Exception as backup_exc:
+            raise RuntimeError(f"{primary_hint}；备用通道也没成（{oa.humanize(backup_exc)}）") from backup_exc
         info["degraded"] = True
         info["primary_error"] = primary_hint
+        info["backup"] = "" if snapshot.get("skipped") else snapshot.get("message", "")
         return info
 
 def handle_submit(cfg: dict, payload: dict) -> dict:
@@ -158,6 +165,7 @@ def handle_submit(cfg: dict, payload: dict) -> dict:
             msg = "已追加到腾讯文档末尾"
         result.update(synced=True, append={"date": date_line, "paragraphs": len(info["paragraphs"])},
                       channel=info.get("channel"), degraded=bool(info.get("degraded")),
+                      backup=info.get("backup") or "",
                       message=msg)
     except Exception as exc:
         hint = td.humanize(exc)

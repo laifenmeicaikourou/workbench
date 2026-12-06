@@ -11,6 +11,8 @@
     python workbench.py save-openapi <Client-Id> <Access-Token> <Open-Id>
                                          存开放平台三件套（备用通道，Token 30 天到期换一次）
     python workbench.py autosync         有积压就同步一次（管家进会话先跑）
+    python workbench.py backup [-f]      备份日记：线上全文 + 本地副本（-f 强制重备）
+    python workbench.py backup list      看现有备份清单
 """
 from __future__ import annotations
 
@@ -32,7 +34,15 @@ def cmd_serve() -> int:
 
 
 def cmd_remind() -> int:
-    print(reminder.render_text(config.load()))
+    text = reminder.render_text(config.load())
+    print(text)
+    # 另外落一份最新提醒：定时任务弹窗关掉后还能回头看今天该做什么
+    try:
+        out = config.ROOT / "data" / "remind-latest.txt"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+    except OSError:
+        pass
     return 0
 
 
@@ -128,6 +138,22 @@ def cmd_save_openapi(rest: list[str]) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_backup(rest: list[str]) -> int:
+    """备份日记。不带参数=每天一次（已备过就跳过）；-f 强制；list 看清单。"""
+    from modules.diary import backup as bk
+    cfg = config.load()
+    if rest and rest[0].lower() == "list":
+        info = bk.listing(cfg)
+        print(f"备份目录：{info['dir']}")
+        print(f"自动备份保留：最近 {info['keep']} 份（手打的不动）")
+        for f in info["files"]:
+            print(f"  [{f['kind']}] {f['name']}  {f['size']} 字节  {f['time']}")
+        return 0
+    res = bk.run(cfg, force=bool(rest and rest[0] in ("-f", "--force")))
+    print(res.get("message"))
+    return 0 if res.get("ok") else 1
+
+
 def main(argv: list[str]) -> int:
     cmd = (argv[1] if len(argv) > 1 else "serve").lower()
     rest = argv[2:]
@@ -147,6 +173,8 @@ def main(argv: list[str]) -> int:
         return cmd_save_openapi(rest)
     if cmd == "autosync":
         return cmd_autosync()
+    if cmd == "backup":
+        return cmd_backup(rest)
     print(__doc__)
     return 1
 

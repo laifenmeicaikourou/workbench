@@ -131,6 +131,42 @@ def _tail_position(doc: dict) -> int:
     return int(paragraphs[-1].get("begin") or 0)
 
 
+def read_paragraphs(cfg: dict) -> list[str]:
+    """读出全文段落文本，一个段落一行。纯读，不改远端任何内容。
+
+    文本藏在 Text 节点里（Paragraph 自己的 text 是空的），所以要递归收集。
+    制表符在 Text 里原样保留，对齐信息不会丢。
+    """
+    fid = openapi_file_id(cfg)
+    code, data = _request("GET", f"/openapi/doc/v3/{fid}")
+    if code != 200 or not data.get("document"):
+        raise RuntimeError(f"openapi_read_failed({json.dumps(data, ensure_ascii=False)[:160]})")
+
+    paragraphs: list = []
+
+    def collect(node) -> None:
+        if node.get("type") == "Paragraph":
+            paragraphs.append(node)
+        for child in node.get("children") or []:
+            collect(child)
+
+    collect(data["document"])
+
+    out: list[str] = []
+    for para in paragraphs:
+        buf: list[str] = []
+
+        def grab(node) -> None:
+            if node.get("type") == "Text":
+                buf.append(node.get("text") or "")
+            for child in node.get("children") or []:
+                grab(child)
+
+        grab(para)
+        out.append("".join(buf))
+    return out
+
+
 def probe(cfg: dict) -> dict:
     """只查凭证与额度，不写任何内容。"""
     if credentials() is None:
