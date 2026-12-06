@@ -30,13 +30,22 @@
   .toast.warn{background:var(--warn-surface);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 28%,transparent)}
   .empty2{padding:18px 0;color:var(--muted);font-size:13px}
   .cnt{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:8px;font-weight:400}
+  .hott{font-size:14px;line-height:1.6;font-weight:500;color:var(--ink);text-decoration:none;word-break:break-all}
+  .hott:hover{color:var(--accent)}
+  .rk{font-family:var(--mono);font-size:11px;color:var(--muted);margin-right:8px}
+  .refbox{margin-top:10px;font-size:12px}
+  .refbox summary{cursor:pointer;color:var(--muted);font-size:12px;list-style:none}
+  .refbox summary::before{content:"▸ ";font-size:10px}
+  .refbox[open] summary::before{content:"▾ "}
+  .refbox summary:hover{color:var(--ink)}
+  .refbox .hott{font-size:13px;font-weight:400;color:var(--muted)}
 </style></head><body>
 <div class="wrap">
   <div class="hdr">
     <div>
       <a class="back" href="/">← 工作台</a>
       <h1>科技情报</h1>
-      <p class="sub" id="sub">GitHub 日 / 周 / 月热门项目 + AI 动态，中英文对照</p>
+      <p class="sub" id="sub">抖音科技热搜 · GitHub 日 / 周 / 月热门 · AI 动态</p>
     </div>
     <div class="tools">
       <button class="ghost" id="theme" type="button">深浅</button>
@@ -49,12 +58,18 @@
   <div class="sec">
     <div class="note">
       只在您点「抓取最新」时才联网，其余时候读本地缓存。<br>
-      <b>数据来自 GitHub 官方 Trending 页</b>（日 / 周 / 月三档），口径就是「这个周期里涨星最多」——
-      老项目今天突然爆火也看得见。<br>
-      <b>前提</b>：GitHub 没有开放 Trending 的 JSON 接口，只有这个网页，本机得靠本地代理才打得开。代理没开时退回 GitHub 搜索接口，
-      那时口径变成「最近几天新建的项目」，页面会在标题旁边标明「接口兜底」。<br>
+      <b>科技热搜</b>取抖音热榜，按科技词表筛出科技条目。热搜反映的是大众关注度，科技本来就是少数派，
+      所以多数日子只有几条甚至一条没有 —— 没有就如实写没有，不拿娱乐新闻凑数。
+      词表判断有个已知误差：标题只有一句话，「马斯克声援游行」这类会被挡掉，但冷门说法可能漏掉。<br>
+      <b>GitHub 热门</b>来自官方 Trending 页（日 / 周 / 月三档），口径是「这个周期涨星最多」，
+      老项目今天突然爆火也看得见。前提是本机得靠代理才打得开这个页面，代理没开时退回搜索接口，标题旁会标明。<br>
       <b>中文</b>来自免费翻译接口，每天额度有限，用完就只显示英文，第二天自动恢复，不会假装翻过。
     </div>
+  </div>
+
+  <div class="sec">
+    <h2>科技热搜 <span class="cnt" id="cnt-hot"></span></h2>
+    <div class="panel" id="hot"><div class="empty2">读取中…</div></div>
   </div>
 
   <div class="sec">
@@ -94,6 +109,33 @@
   function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, function(c){
     return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
   function num(n){ return (n || 0).toLocaleString(); }
+  function wan(n){ return !n ? "" : (n >= 10000 ? (n / 10000).toFixed(1) + " 万" : String(n)); }
+
+  function renderHot(rows, total, top){
+    var box = el("hot");
+    rows = rows || [];
+    el("cnt-hot").textContent = rows.length
+      ? rows.length + " 条 · 抖音热榜共 " + total + " 条" : "";
+    if (!rows.length) {
+      var html = '<div class="empty2">今天抖音热榜 ' + (total || 0) +
+                 " 条里没有科技类条目。</div>";
+      if (top && top.length) {
+        html += '<details class="refbox"><summary>看看今天榜单最热 ' +
+          top.length + ' 条（不是科技）</summary>' + top.map(function(x){
+            return '<div class="item"><div class="line1"><span class="rk">#' + x.rank + '</span>' +
+              '<span class="hott">' + esc(x.word) + '</span>' +
+              '<span class="meta">' + wan(x.hot) + '</span></div></div>';
+          }).join("") + "</details>";
+      }
+      box.innerHTML = html;
+      return;
+    }
+    box.innerHTML = rows.map(function(x){
+      return '<div class="item"><div class="line1"><span class="rk">#' + x.rank + '</span>' +
+        '<a class="hott" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.word) + '</a>' +
+        '<span class="meta"><span class="rise">' + wan(x.hot) + '</span></span></div></div>';
+    }).join("");
+  }
   function toast(text, warn){
     var box = el("toast");
     if (!text) { box.style.display = "none"; return; }
@@ -148,6 +190,7 @@
 
   function paint(d){
     if (!d || d.empty) {
+      renderHot([], 0, []);
       renderRepos("daily", "cnt-daily", [], "", d && d.message ? esc(d.message) : "点右上角「抓取最新」");
       renderRepos("weekly", "cnt-weekly", [], "", "还没抓过");
       renderRepos("monthly", "cnt-monthly", [], "", "还没抓过");
@@ -158,6 +201,7 @@
     var how = d.source === "api" ? "接口兜底" : "官方 trending 榜";
     var via = d.proxy ? "（代理 " + esc(d.proxy.replace(/^http:\/\/127\.0\.0\.1:/, ":")) + "）" : "";
     el("sub").textContent = "上次抓取：" + (d.fetched_at || "—") + "　·　" + how + via;
+    renderHot(d.hot, d.hot_total, d.hot_top);
     renderRepos("daily", "cnt-daily", d.daily, d.daily_note, "今天没有达标的新项目", "今日");
     renderRepos("weekly", "cnt-weekly", d.weekly, d.weekly_note, "这周没有达标的新项目", "本周");
     renderRepos("monthly", "cnt-monthly", d.monthly, d.monthly_note, "这个月没有达标的新项目", "本月");

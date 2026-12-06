@@ -26,6 +26,7 @@ data/tech/cache.json；页面读缓存，不重复打接口。
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import re
 import urllib.error
@@ -55,18 +56,41 @@ PROXIES = ("http://127.0.0.1:7897", "http://127.0.0.1:7890",
            "http://127.0.0.1:10809", "http://127.0.0.1:1080")
 
 # 源：名称 / 地址 / 是否只留 AI 相关 / 是否中文
+# 2026-12-06 实测后瘦身：砍掉 IT之家 / 爱范儿 / 钛媒体 / 雷峰网（泛科技，靠标题含「AI」硬筛，
+# 混进「英伟达驱动黑屏」这类），换成官方一手 + AI 垂直。新智元实测可直连。
 SOURCES = [
     ("量子位", "https://www.qbitai.com/feed", False, True),
-    ("爱范儿", "https://www.ifanr.com/feed", True, True),
-    ("钛媒体", "https://www.tmtpost.com/feed", True, True),
-    ("雷峰网", "https://www.leiphone.com/feed", True, True),
-    ("InfoQ", "https://www.infoq.cn/feed", True, True),
-    ("IT之家", "https://www.ithome.com/rss", True, True),
-    ("TechCrunch", "https://techcrunch.com/feed/", True, False),
-    ("The Verge", "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", False, False),
+    ("新智元", "https://www.aiera.com.cn/feed", True, True),
+    ("Google DeepMind", "https://deepmind.google/blog/rss.xml", False, False),
+    ("Hugging Face", "https://huggingface.co/blog/feed.xml", False, False),
     ("OpenAI", "https://openai.com/news/rss.xml", False, False),
+    ("The Decoder", "https://the-decoder.com/feed/", False, False),
+    ("TechCrunch AI", "https://techcrunch.com/category/artificial-intelligence/feed/", False, False),
+    ("The Verge AI", "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", False, False),
+    ("Ars Technica AI", "https://arstechnica.com/ai/feed/", False, False),
+    # 实测：hnrss 能按「AI 关键词 + 100 分」直接筛，比 algolia 首页 + 标题过滤干净
+    ("Hacker News", "https://hnrss.org/newest?q=AI&points=100", True, False),
 ]
-HN = "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30"
+
+# 抖音热搜（实测直连 JSON，不用签名、不用登录）
+DOUYIN = ("https://www.douyin.com/aweme/v1/web/hot/search/list/"
+          "?device_platform=webapp&aid=6383&channel=channel_pc_web&detail_list=1")
+
+# 科技词表：宁可宽一点（热搜里科技本来就稀薄），靠 NOT_TECH 挡掉跑偏的
+TECH_WORDS = ("ai", "人工智能", "大模型", "算力", "芯片", "半导体", "光刻", "数据中心",
+              "显卡", "英伟达", "高通", "联发科", "台积电", "华为", "苹果", "小米", "荣耀",
+              "oppo", "vivo", "一加", "红米", "三星", "手机", "新机", "发布会", "鸿蒙",
+              "安卓", "ios", "系统更新", "折叠屏", "特斯拉", "马斯克", "比亚迪", "蔚来",
+              "理想", "小鹏", "问界", "智驾", "自动驾驶", "新能源", "电池", "充电", "机器人",
+              "机器狗", "人形机器人", "无人机", "航天", "火箭", "卫星", "空间站", "神舟",
+              "嫦娥", "星舰", "spacex", "量子", "5g", "6g", "deepseek", "chatgpt", "openai",
+              "gemini", "claude", "豆包", "通义", "文心", "kimi", "开源", "程序员", "黑客",
+              "数据泄露", "隐私", "区块链", "元宇宙", "折叠", "游戏主机", "switch", "ps5",
+              "xbox", "显卡", "爆雷", "芯片")
+
+# 命中了科技词但其实不是科技新闻的（实测「马斯克声援游行」「无人机袭击」都会混进来）
+NOT_TECH = ("游行", "抗议", "声援", "袭击", "战争", "导弹", "坠机", "车祸", "火灾",
+            "地震", "暴雨", "台风", "选举", "总统", "外交", "遇难", "身亡", "事故")
 
 AI_WORDS = ("ai", "人工智能", "大模型", "模型", "智能体", "agent", "llm", "openai", "deepseek",
             "英伟达", "nvidia", "算力", "机器学习", "深度学习", "chatgpt", "gemini", "claude",
@@ -115,8 +139,15 @@ def _opener(proxy: str | None):
 def _get(url: str, timeout: int = 15, headers: dict | None = None,
          proxy: str | None = None) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
-    with _opener(proxy).open(req, timeout=timeout) as resp:
-        return resp.read()
+    try:
+        with _opener(proxy).open(req, timeout=timeout) as resp:
+            return resp.read()
+    except http.client.IncompleteRead as exc:
+        # 实测坑：GitHub trending 的周榜/月榜页面（60 万字节）常在中途断流，
+        # 但仓库列表在断点之前就已经收完，丢掉整页太亏 —— 用已读部分继续解析。
+        if exc.partial:
+            return exc.partial
+        raise
 
 
 def _text(block: str, *tags: str) -> str:
@@ -376,34 +407,51 @@ def _one_feed(src: tuple, proxy: str | None = None) -> list[dict]:
     return items
 
 
-def _hackernews(proxy: str | None = None) -> list[dict]:
+def _is_tech_word(word: str) -> bool:
+    low = (word or "").lower()
+    if any(w in low for w in NOT_TECH):
+        return False
+    return any(w in low for w in TECH_WORDS)
+
+
+def _douyin_hot(limit: int = 8) -> dict:
+    """抖音热搜里的科技条目。
+
+    榜单没有分类字段（word_type 全是 1），只能按词表筛。科技条目少是常态 ——
+    热搜反映大众关注度，娱乐体育社会才是大头，所以空就如实说空，不凑。
+    """
     try:
-        data = json.loads(_get(HN, timeout=15, proxy=proxy))
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return []
-    out = []
-    for hit in data.get("hits") or []:
-        title = (hit.get("title") or "").strip()
-        if not title or not _has_ai(title):
+        raw = _get(DOUYIN, timeout=15, headers={"Referer": "https://www.douyin.com/"})
+        data = json.loads(raw)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        return {"items": [], "total": 0, "top": [],
+                "error": f"抖音热搜没取到：{type(exc).__name__}"}
+
+    rows = (data.get("data") or {}).get("word_list") or []
+    items = []
+    for r in rows:
+        word = (r.get("word") or "").strip()
+        if not word or not _is_tech_word(word):
             continue
-        out.append({
-            "source": "Hacker News",
-            "title": title[:200],
-            "summary": "",
-            "url": hit.get("url") or f"https://news.ycombinator.com/item?id={hit.get('objectID')}",
-            "time": (hit.get("created_at") or "")[:16].replace("T", " "),
-            "cn": False,
-            "points": hit.get("points") or 0,
+        items.append({
+            "word": word[:80],
+            "hot": int(r.get("hot_value") or 0),
+            "rank": int(r.get("position") or 0),
+            "url": "https://www.douyin.com/search/" + urllib.parse.quote(word),
         })
-    return out
+    items.sort(key=lambda x: -x["hot"])
+    # 科技条目为 0 时页面不能空着 —— 附上榜单最热的几条（明说不是科技），
+    # 让人一眼知道「今天确实没什么科技热点」，而不是以为程序坏了
+    top = [{"word": (r.get("word") or "")[:60], "hot": int(r.get("hot_value") or 0),
+            "rank": int(r.get("position") or 0), "url": ""} for r in rows[:3]]
+    return {"items": items[:limit], "total": len(rows), "error": "", "top": top}
 
 
-def _news(limit: int = 14, proxy: str | None = None) -> list[dict]:
+def _news(limit: int = 16, proxy: str | None = None) -> list[dict]:
     rows: list[dict] = []
     with ThreadPoolExecutor(max_workers=8) as pool:
         for got in pool.map(lambda s: _one_feed(s, proxy), SOURCES):
             rows.extend(got)
-    rows.extend(_hackernews(proxy))
     seen, uniq = set(), []
     for r in rows:
         key = r["title"].lower()
@@ -413,10 +461,10 @@ def _news(limit: int = 14, proxy: str | None = None) -> list[dict]:
         uniq.append(r)
     uniq.sort(key=lambda r: r.get("time") or "", reverse=True)
 
-    # 中文源更新频率远高于英文源，按时间排会把英文全挤掉 → 两边各留配额
+    # 瘦身后中文源只剩量子位/新智元，英文源有七个，配额跟着倒过来
     cn = [r for r in uniq if r.get("cn")]
     en = [r for r in uniq if not r.get("cn")]
-    picked = cn[:9] + en[:6]
+    picked = cn[:6] + en[:9]
     if len(picked) < limit:
         rest = [r for r in uniq if r not in picked]
         picked += rest[:limit - len(picked)]
@@ -560,8 +608,8 @@ def load(cfg: dict | None = None, payload: dict | None = None) -> dict:
         except (OSError, ValueError):
             data = {}
     if not data:
-        return {"ok": True, "empty": True, "fetched_at": "", "daily": [], "weekly": [],
-                "monthly": [], "news": [],
+        return {"ok": True, "empty": True, "fetched_at": "", "hot": [], "hot_total": 0,
+                "daily": [], "weekly": [], "monthly": [], "news": [],
                 "message": "还没抓过。点上面的「抓取最新」才会联网。"}
     data = _fill_from_cache(data)
     data["ok"] = True
@@ -625,12 +673,22 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
     monthly = [p for p in monthly if not _is_junk(p)][:10]
 
     try:
-        news = _news(14, proxy)
+        news = _news(16, proxy)
     except Exception as exc:  # noqa: BLE001
         news = []
         errors.append(f"资讯没抓成：{type(exc).__name__}")
     if not news:
         errors.append("资讯源一个都没返回")
+
+    # 抖音热搜：时效性强，抓不到就空着，绝不沿用昨天的（会误导成今天的热点）
+    hot = {"items": [], "total": 0, "error": "", "top": []}
+    try:
+        hot = _douyin_hot()
+    except Exception as exc:  # noqa: BLE001
+        hot = {"items": [], "total": 0, "top": [],
+               "error": f"抖音热搜没取到：{type(exc).__name__}"}
+    if hot.get("error"):
+        errors.append(hot["error"])
 
     # 抓失败的那一块沿用上次结果，别把好数据覆盖成空
     old: dict = {}
@@ -669,6 +727,9 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
         "fetched_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "source": source,
         "proxy": proxy or "",
+        "hot": hot["items"],
+        "hot_total": hot["total"],
+        "hot_top": hot.get("top") or [],
         "daily": daily,
         "weekly": weekly,
         "monthly": monthly,
@@ -686,7 +747,8 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
     payload_out["ok"] = True
     how = "官方 trending 榜" if source == "trending" else "GitHub 接口兜底（口径是最近新建）"
     payload_out["message"] = (
-        f"抓好了：日 {len(daily)} · 周 {len(weekly)} · 月 {len(monthly)} · 资讯 {len(news)}"
+        f"抓好了：热搜 {len(hot['items'])} · 日 {len(daily)} · 周 {len(weekly)}"
+        f" · 月 {len(monthly)} · 资讯 {len(news)}"
         f"（{how}）"
         + ("；中文翻译额度今天用完了，先看英文，明天自动恢复" if quota_out else "")
         + (f"；{errors[0]}" if errors else "")
