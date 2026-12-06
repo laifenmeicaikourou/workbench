@@ -75,7 +75,9 @@ def build_blocks(cfg: dict, date_line: str, items: dict, reflections: dict) -> l
         # 行首统一缩进一格：条目是挂在「客观事实记录：」下面的，四行要齐平（和「学习」同列）；
         # 冒号后面只用一个空格，绝不用制表符或全角空格补齐——
         # 2026-12-06 用户按截图指出"是前面没有 tab 出来，后面的内容是空格"。
-        blocks.append({"text": f"\t{extra}{name}：{body}", "level": "0", "fmt": LABEL_FMT})
+        # 条目行整行不加粗：加粗只留给四个段标题（客观事实记录/情绪感受/观察与细节捕捉/
+        # 思考与反思/后续行动），标题下面的正文一律正文字体——2026-12-06 用户明确要求。
+        blocks.append({"text": f"\t{extra}{name}：{body}", "level": "0", "fmt": BODY_FMT})
 
     blocks.append({"text": BLANK, "level": "0"})  # 条目与情绪感受之间的空行
 
