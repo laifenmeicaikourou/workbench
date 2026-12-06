@@ -24,9 +24,9 @@ from . import sync_tencent as td
 
 WEEKDAYS = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 
-TITLE_FMT = {"bold": True, "font_size": 18, "font_family": "宋体"}
-LABEL_FMT = {"bold": True, "font_size": 10.5, "font_family": "宋体"}
-BODY_FMT = {"font_size": 10.5, "font_family": "宋体"}
+TITLE_FMT = {"bold": True, "font_size": 15, "font_family": "宋体"}    # 小三
+LABEL_FMT = {"bold": True, "font_size": 14, "font_family": "宋体"}    # 四号
+BODY_FMT = {"font_size": 12, "font_family": "宋体"}                   # 小四
 BLANK = ""  # 空段落：接口对空文本的解释是「在此处插段落分隔」，文档末尾即得到真正的空行
 
 

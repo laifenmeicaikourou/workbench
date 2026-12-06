@@ -9,12 +9,18 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 
 SKILL_HINT = "tencentdocs"
+# 字体分工（2026-12-06 实测结论）：字母数字用新罗马，其余（中文、中文标点、全角、
+# 空格、半角标点、Tab）用宋体。半角空格留在宋体，是为了保住条目里靠空格调出的列对齐。
+FONT_CJK = "宋体"
+FONT_LATIN = "Times New Roman"
+_ALNUM_RE = re.compile(r"[A-Za-z0-9]+")
 DEBUG_LOG = Path(__file__).resolve().parents[2] / "data" / "sync-debug.log"
 # 宿主会话凭据的本地副本：网页服务由双击 start.bat 启动时，环境里没有
 # CODEBUDDY_MCP_CONFIG，腾讯文档 CLI 会直接 ERROR:no_token。把凭据落在这个文件里，
@@ -282,6 +288,32 @@ def tail_index(cfg: dict, file_id: str) -> int:
     return max(ends)
 
 
+def split_runs(text: str, fmt: dict | None) -> list[dict]:
+    """把一段文本按字符类型切成片段：字母数字用新罗马，其余用宋体。
+
+    为什么不在写入后再统一刷：接口一次调用只能给一个字体名，整段设宋体时数字和
+    英文会一起变宋体；实测「按范围设字体」能落到片段级别，所以写入时就分流，
+    新记录一步到位，不必事后再跑一遍全文。
+    """
+    base = dict(fmt or {})
+    if not text:
+        return []
+    out: list[dict] = []
+
+    def push(seg: str, font: str) -> None:
+        out.append({"type": "text", "text": seg, "format": {**base, "font_family": font}})
+
+    pos = 0
+    for m in _ALNUM_RE.finditer(text):
+        if m.start() > pos:
+            push(text[pos:m.start()], FONT_CJK)
+        push(m.group(), FONT_LATIN)
+        pos = m.end()
+    if pos < len(text):
+        push(text[pos:], FONT_CJK)
+    return out
+
+
 def append_entry(cfg: dict, file_id: str, blocks: list[dict], body_fmt: dict | None = None) -> dict:
     """按给定的段落序列追加到文档末尾。
 
@@ -290,13 +322,23 @@ def append_entry(cfg: dict, file_id: str, blocks: list[dict], body_fmt: dict | N
     走 batch_write（2026-12-06 实测结论）：
     - 一次调用写入全部段落，每段是**独立段落**，服务端按块序推导位置、整批原子；
     - 早前用「\\n 合并成一段」省时间，实测腾讯文档不把 \\n 渲染成换行，整篇挤成一行，已废弃；
-    - 实测 16 段约 3.5 秒，比逐段插入（约 30 秒）快一个数量级。
+    - 实测 16 段约 3.5 秒，比逐段插入（约 30 秒）快一个数量级；
+    - 段用 runs 写入（而非整段 text_format），中文宋体与数字新罗马一次到位。
     """
-    fmt_default = body_fmt or {"bold": False, "font_size": 10.5, "font_family": "宋体"}
+    fmt_default = body_fmt or {"bold": False, "font_size": 12, "font_family": FONT_CJK}
     batch = []
-    for block in blocks:
-        args = {"text": block.get("text", ""), "level": str(block.get("level", "0")),
-                "text_format": block.get("fmt") or fmt_default}
+    title_fmt: dict = {}
+    for i, block in enumerate(blocks):
+        text = block.get("text", "")
+        fmt = block.get("fmt") or fmt_default
+        level = str(block.get("level", "0"))
+        runs = split_runs(text, fmt)
+        if runs:
+            args: dict = {"runs": runs, "level": level}
+        else:  # 空段落：插入段落分隔符，不能给空 runs
+            args = {"text": "", "level": level}
+        if i == 0 and level == "1":
+            title_fmt = fmt
         batch.append({"block": "paragraph",
                       "calls": [{"tool": "insert_paragraph_with_text", "args": args}]})
 
@@ -304,5 +346,16 @@ def append_entry(cfg: dict, file_id: str, blocks: list[dict], body_fmt: dict | N
     if not cfg.get("tencent_docs", {}).get("batch_append_to_end"):
         payload["idx"] = tail_index(cfg, file_id)  # 保留旧行为：显式给末尾坐标
     resp = call(cfg, "doc-mcp", "batch_write", payload)
-    return {"paragraphs": [b.get("text", "") for b in blocks],
-            "anchors": resp.get("anchors") or []}
+    anchors = resp.get("anchors") or []
+
+    # 日期标题按 Heading1 插入时，字号会被标题样式顶回去（实测 15pt 写成 24pt），
+    # 内容已落盘，所以这里按新段落的稳定 id 补一次字号，失败不影响已写入的内容。
+    if title_fmt and anchors:
+        try:
+            call(cfg, "doc-mcp", "update_text_property",
+                 {"file_id": file_id, "paragraph_ids": [anchors[0]],
+                  "property": {"font_size": title_fmt.get("font_size") or 15}})
+        except Exception as exc:  # noqa: BLE001 - 兜底：格式差一点好过整条记录失败
+            _debug(f"标题字号修正失败 anchors={anchors[:1]} err={exc}")
+
+    return {"paragraphs": [b.get("text", "") for b in blocks], "anchors": anchors}
