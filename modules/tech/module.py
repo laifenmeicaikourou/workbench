@@ -100,9 +100,14 @@ SOURCES = [
     ("Hacker News", "https://hnrss.org/newest?q=AI&points=100", True, False),
 ]
 
-# 抖音热搜（实测直连 JSON，不用签名、不用登录）
+# 热搜榜四家（2026-12-06 全部实测：直连 JSON，不用登录、不用签名）
+# 知乎要登录（401），公众号没有公开接口，都没收进来
 DOUYIN = ("https://www.douyin.com/aweme/v1/web/hot/search/list/"
           "?device_platform=webapp&aid=6383&channel=channel_pc_web&detail_list=1")
+WEIBO = "https://weibo.com/ajax/side/hotSearch"
+TOUTIAO = "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc"
+BAIDU = "https://top.baidu.com/board?tab=realtime"
+HOT_SOURCES = ("微博", "抖音", "头条", "百度")
 
 # 科技词表：宁可宽一点（热搜里科技本来就稀薄），靠 NOT_TECH 挡掉跑偏的
 TECH_WORDS = ("ai", "人工智能", "大模型", "算力", "芯片", "半导体", "光刻", "数据中心",
@@ -442,37 +447,151 @@ def _is_tech_word(word: str) -> bool:
     return any(w in low for w in TECH_WORDS)
 
 
-def _douyin_hot(limit: int = 8) -> dict:
-    """抖音热搜里的科技条目。
+# ---------------------------------------------------------------- 热搜（四家合并）
+_CN_RUN = re.compile(r"[\u4e00-\u9fa5]+")
+_EN_RUN = re.compile(r"[a-z0-9]+")
 
-    榜单没有分类字段（word_type 全是 1），只能按词表筛。科技条目少是常态 ——
-    热搜反映大众关注度，娱乐体育社会才是大头，所以空就如实说空，不凑。
+
+def _hot_tokens(text: str) -> set:
+    """切词：中文切 2 字滑窗，英文数字整词不切。
+
+    英文名千万别切碎 —— 试过按字切，「deepseek 发布新模型」和「deepseek 宕机」
+    会共享一堆 de/ee/ep，被误判成同一件事。整词处理后就只剩 1 个交集，能拦住。
     """
-    try:
-        raw = _get(DOUYIN, timeout=15, headers={"Referer": "https://www.douyin.com/"})
-        data = json.loads(raw)
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        return {"items": [], "total": 0, "top": [],
-                "error": f"抖音热搜没取到：{type(exc).__name__}"}
+    low = (text or "").lower()
+    out = set(_EN_RUN.findall(low))
+    for seg in _CN_RUN.findall(low):
+        if len(seg) == 1:
+            out.add(seg)
+        else:
+            out.update(seg[i:i + 2] for i in range(len(seg) - 1))
+    return out
 
-    rows = (data.get("data") or {}).get("word_list") or []
-    items = []
-    for r in rows:
-        word = (r.get("word") or "").strip()
-        if not word or not _is_tech_word(word):
-            continue
-        items.append({
-            "word": word[:80],
-            "hot": int(r.get("hot_value") or 0),
-            "rank": int(r.get("position") or 0),
-            "url": "https://www.douyin.com/search/" + urllib.parse.quote(word),
-        })
-    items.sort(key=lambda x: -x["hot"])
-    # 科技条目为 0 时页面不能空着 —— 附上榜单最热的几条（明说不是科技），
-    # 让人一眼知道「今天确实没什么科技热点」，而不是以为程序坏了
-    top = [{"word": (r.get("word") or "")[:60], "hot": int(r.get("hot_value") or 0),
-            "rank": int(r.get("position") or 0), "url": ""} for r in rows[:3]]
-    return {"items": items[:limit], "total": len(rows), "error": "", "top": top}
+
+def _hot_same(a: str, b: str) -> bool:
+    """两平台标题说的是不是同一件事。
+
+    17 个构造用例实测全对（含体育/航天/车祸这类跨平台改写）。
+    阈值故意分两档：交集多时放宽覆盖率，交集刚够 3 就要求更严 ——
+    「特斯拉智驾翻车」vs「特斯拉降价」只有 2 个交集，靠这个挡住。
+    """
+    A, B = _hot_tokens(a), _hot_tokens(b)
+    if not A or not B:
+        return False
+    inter = len(A & B)
+    if inter < 3:
+        return False
+    sc = inter / min(len(A), len(B))
+    return sc >= 0.45 if inter >= 4 else sc >= 0.6
+
+
+def _hot_one(name: str) -> dict:
+    """抓一家榜，返回 {items, total, error, top}（items 已按科技词筛过）。"""
+    items, rows, error = [], [], ""
+    try:
+        if name == "微博":
+            data = json.loads(_get(WEIBO, timeout=15, headers={"Referer": "https://weibo.com/"}))
+            raw = (data.get("data") or {}).get("realtime") or []
+            for r in raw:
+                w = (r.get("word") or "").strip()
+                rows.append(w)
+                items.append({"source": name, "word": w[:80],
+                              "hot": int(r.get("num") or 0),
+                              "rank": int(r.get("realpos") or r.get("rank") or 0) + 1,
+                              "url": "https://s.weibo.com/weibo?q=" + urllib.parse.quote(w)})
+        elif name == "抖音":
+            data = json.loads(_get(DOUYIN, timeout=15,
+                                   headers={"Referer": "https://www.douyin.com/"}))
+            for r in (data.get("data") or {}).get("word_list") or []:
+                w = (r.get("word") or "").strip()
+                rows.append(w)
+                items.append({"source": name, "word": w[:80],
+                              "hot": int(r.get("hot_value") or 0),
+                              "rank": int(r.get("position") or 0),
+                              "url": "https://www.douyin.com/search/" + urllib.parse.quote(w)})
+        elif name == "头条":
+            data = json.loads(_get(TOUTIAO, timeout=15,
+                                   headers={"Referer": "https://www.toutiao.com/"}))
+            for i, r in enumerate(data.get("data") or [], 1):
+                w = (r.get("Title") or "").strip()
+                rows.append(w)
+                items.append({"source": name, "word": w[:80],
+                              "hot": int(r.get("HotValue") or 0), "rank": i,
+                              "url": "https://www.toutiao.com/trending/%s/"
+                                     % (r.get("ClusterIdStr") or "")})
+        else:   # 百度：整份榜单嵌在 <!--s-data:...--> 注释里
+            html = _get(BAIDU, timeout=15,
+                        headers={"Referer": "https://top.baidu.com/"}).decode("utf-8", "ignore")
+            hit = re.search(r"<!--s-data:(.*?)-->", html, re.S)
+            if not hit:
+                raise ValueError("百度页面结构变了，没找到内嵌数据")
+            cards = (json.loads(hit.group(1)).get("data") or {}).get("cards") or []
+            for i, r in enumerate((cards[0].get("content") if cards else None) or [], 1):
+                w = (r.get("word") or "").strip()
+                rows.append(w)
+                items.append({"source": name, "word": w[:80],
+                              "hot": int(r.get("hotScore") or 0), "rank": i,
+                              "url": r.get("rawUrl") or r.get("url") or ""})
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
+        return {"items": [], "total": 0, "error": f"{name}热搜没取到：{type(exc).__name__}",
+                "top": []}
+
+    tech = [x for x in items if x["word"] and _is_tech_word(x["word"])]
+    # 该榜榜首（明说不是科技），科技条目为 0 时给个参照，免得以为程序坏了
+    top = [{"source": name, "word": x["word"][:60], "hot": x["hot"], "rank": x["rank"]}
+           for x in [y for y in items if y["word"]][:1]]
+    return {"items": tech, "total": len([r for r in rows if r]), "error": "", "top": top}
+
+
+def _hot_all() -> dict:
+    """四家一起抓，合并、跨平台归并、排序。
+
+    保留全部科技条目（一条不删），只做排序和标注：
+    ≥2 家同时上榜的排最前（那才是真热点），且页面上高亮 + 注明是哪几家。
+    """
+    got: dict = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for name, res in zip(HOT_SOURCES, pool.map(_hot_one, HOT_SOURCES)):
+            got[name] = res
+
+    errors = [r["error"] for r in got.values() if r.get("error")]
+    total = sum(r.get("total") or 0 for r in got.values())
+    tops = []
+    for name in HOT_SOURCES:
+        tops.extend((got[name].get("top") or [])[:1])
+
+    # 归并：按热度从高到低看，能并进已有组就并（不同平台热度量级不同，只做组内代表词的取舍）
+    groups: list[dict] = []
+    for name in HOT_SOURCES:
+        rows = sorted(got[name]["items"], key=lambda x: (x["rank"] or 99))
+        for it in rows:
+            for g in groups:
+                if it["source"] in g["sources"]:
+                    continue          # 同一家榜内不合并（一个榜里两条独立条目）
+                if _hot_same(g["word"], it["word"]):
+                    g["items"].append(it)
+                    g["sources"].add(it["source"])
+                    # 主标题取排位更靠前的那条的写法
+                    if (it["rank"] or 99) < (g["rank"] or 99):
+                        g["word"], g["rank"], g["url"], g["hot"] = (
+                            it["word"], it["rank"], it["url"], it["hot"])
+                    g["hot"] = max(g["hot"], it["hot"])
+                    break
+            else:
+                groups.append({"word": it["word"], "rank": it["rank"], "hot": it["hot"],
+                               "url": it["url"], "sources": {it["source"]}, "items": [it]})
+
+    for g in groups:
+        g["n"] = len(g["sources"])
+        # 平台按固定顺序显示，不看插入顺序
+        g["sources"] = [s for s in HOT_SOURCES if s in g["sources"]]
+        g["multi"] = g["n"] >= 2
+        # 组内每条各自的排位，页面可以展开看「在这家榜排第几」
+        g["rows"] = [{"source": x["source"], "word": x["word"],
+                      "rank": x["rank"], "hot": x["hot"]} for x in g["items"]]
+    groups.sort(key=lambda g: (-g["n"], g["rank"] or 99))
+    return {"items": groups, "total": total, "error": "；".join(errors), "top": tops,
+            "failed": [r["error"] for r in got.values() if r.get("error")]}
 
 
 def _news(limit: int = 16, proxy: str | None = None) -> list[dict]:
@@ -778,6 +897,15 @@ def _fill_from_cache(data: dict) -> dict:
             n["title_zh"] = trans.get(n.get("title") or "", "")
         if not n.get("cn") and not n.get("title_zh"):
             missing += 1
+    # 旧缓存的热搜是单平台老结构（只有 word/hot/rank/url），补成新结构免得页面错乱
+    for g in data.get("hot") or []:
+        if "sources" not in g:
+            g["sources"] = ["抖音"]
+            g["n"], g["multi"] = 1, False
+            g["rows"] = [{"source": "抖音", "word": g.get("word"), "rank": g.get("rank"),
+                          "hot": g.get("hot")}]
+    data.setdefault("hot_sources", list(HOT_SOURCES))
+    data.setdefault("hot_failed", [])
     # 「几天前」按今天重算：缓存里存的是抓取当天算的，隔天再看就不准了
     for v in data.get("vendors") or []:
         if v.get("missing") or not v.get("date"):
@@ -873,13 +1001,13 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
     if not news:
         errors.append("资讯源一个都没返回")
 
-    # 抖音热搜：时效性强，抓不到就空着，绝不沿用昨天的（会误导成今天的热点）
-    hot = {"items": [], "total": 0, "error": "", "top": []}
+    # 热搜：四家合并。时效性最强，抓不到就空着，绝不沿用昨天的（会误导成今天的热点）
+    hot = {"items": [], "total": 0, "error": "", "top": [], "failed": []}
     try:
-        hot = _douyin_hot()
+        hot = _hot_all()
     except Exception as exc:  # noqa: BLE001
-        hot = {"items": [], "total": 0, "top": [],
-               "error": f"抖音热搜没取到：{type(exc).__name__}"}
+        hot = {"items": [], "total": 0, "top": [], "failed": [],
+               "error": f"热搜没取到：{type(exc).__name__}"}
     if hot.get("error"):
         errors.append(hot["error"])
 
@@ -942,6 +1070,8 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
         "hot": hot["items"],
         "hot_total": hot["total"],
         "hot_top": hot.get("top") or [],
+        "hot_failed": hot.get("failed") or [],
+        "hot_sources": list(HOT_SOURCES),
         "daily": daily,
         "weekly": weekly,
         "monthly": monthly,
@@ -962,7 +1092,9 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
     payload_out["ok"] = True
     how = "官方 trending 榜" if source == "trending" else "GitHub 接口兜底（口径是最近新建）"
     payload_out["message"] = (
-        f"抓好了：热搜 {len(hot['items'])} · 厂商 {alive}/{len(vendors)} 家近 7 天有动作"
+        f"抓好了：热搜 {len(hot['items'])} 条"
+        f"（{len([g for g in hot['items'] if g.get('multi')])} 条多平台同榜）"
+        f" · 厂商 {alive}/{len(vendors)} 家近 7 天有动作"
         f" · 日 {len(daily)} · 周 {len(weekly)}"
         f" · 月 {len(monthly)} · 资讯 {len(news)}"
         f"（{how}）"
