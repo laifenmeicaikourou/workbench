@@ -4,96 +4,73 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>日记 · 工作台</title>
-<style>
-  :root{--bg:#f6f7f9;--card:#fff;--line:#e5e7eb;--ink:#1f2328;--muted:#6b7280;--accent:#1f4837;--ok:#0f6b4f;--warn:#9a5b00}
-  *{box-sizing:border-box}
-  body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.65}
-  .wrap{max-width:760px;margin:0 auto;padding:36px 20px 64px}
-  a.back{color:var(--muted);text-decoration:none;font-size:13px}
-  a.back:hover{color:var(--ink)}
-  h1{font-size:21px;margin:14px 0 4px}
-  .sub{color:var(--muted);font-size:13px;margin:0 0 22px}
-  .bar{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin-bottom:18px}
-  .bar .row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
-  .bar .t{font-size:14px}
-  .bar .p{font-size:12px;color:var(--muted);white-space:nowrap}
-  .bar a{color:var(--accent);font-size:13px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin-bottom:16px}
-  label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
-  input[type=date]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:#fff;color:inherit}
-  .group{margin-top:20px}
-  .group>.gt{font-size:13px;font-weight:600;margin-bottom:8px}
-  .group>.gt em{font-style:normal;font-weight:400;color:var(--muted);font-size:12px;margin-left:6px}
-  .item{display:flex;align-items:center;gap:10px;margin-bottom:8px}
-  .item .nm{flex:0 0 52px;font-size:13px;color:var(--muted);text-align:right}
-  .item .nm.ind{padding-left:12px}
-  input[type=text],textarea{width:100%;font:inherit;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit}
-  textarea{min-height:58px;resize:vertical}
-  textarea:focus,input:focus{outline:2px solid rgba(31,72,55,.18);border-color:#9ca3af}
-  .refl{margin-bottom:14px}
-  .refl .rt{font-size:13px;margin-bottom:5px}
-  .actions{display:flex;align-items:center;gap:12px;margin-top:22px}
-  button{font:inherit;padding:9px 20px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
-  button.ghost{background:#fff;color:var(--accent)}
-  button:disabled{opacity:.55;cursor:not-allowed}
-  .hint{font-size:12px;color:var(--muted)}
-  .cap{font-size:13px;padding:11px 14px;border-radius:9px;margin-bottom:16px;line-height:1.65}
-  .cap.ok{background:#eff7f3;color:var(--ok);border:1px solid #d8ece2}
-  .cap.warn{background:#fdf4e6;color:var(--warn);border:1px solid #f2e2c9}
-  .result{margin-top:14px;font-size:13px;padding:10px 12px;border-radius:8px;display:none}
-  .result.ok{display:block;background:#eff7f3;color:var(--ok)}
-  .result.err{display:block;background:#fdf4e6;color:var(--warn)}
-  .list{margin-top:6px}
-  .item-l{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:8px 0;border-bottom:1px dashed var(--line)}
-  .item-l:last-child{border-bottom:0}
-  .item-l .d{color:var(--muted)}
-  .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:#f1f3f5;color:var(--muted);white-space:nowrap}
-  .tag.done{background:#eff7f3;color:var(--ok)}
-  .empty{font-size:13px;color:var(--muted)}
-</style>
+<link rel="stylesheet" href="/assets/theme.css">
 </head>
 <body>
 <div class="wrap">
   <a class="back" href="/">← 返回工作台</a>
-  <h1>日记</h1>
-  <p class="sub">按您文档的现有格式：客观事实记录 + 四段反思，提交后追加到文档末尾</p>
+  <div class="hdr">
+    <div>
+      <h1>日记</h1>
+      <p class="sub">客观事实记录 + 四段反思，提交后按原档格式追加到腾讯文档末尾</p>
+    </div>
+    <div class="tools">
+      <a id="doclink" href="#" target="_blank" rel="noopener">打开在线文档</a>
+      <button class="ghost" type="button" id="theme" title="切换深浅色">深浅</button>
+    </div>
+  </div>
 
-  <div class="bar">
-    <div class="row"><span class="t" id="remind">加载中…</span><span class="p" id="pending"></span></div>
-    <div style="margin-top:6px"><a id="doclink" href="#" target="_blank" rel="noopener">打开在线文档</a></div>
+  <div class="metrics">
+    <div class="metric" id="c-today"><div class="lb">今天</div><div class="nm" id="m-today">—</div><div class="ft" id="m-today-ft"></div></div>
+    <div class="metric" id="c-pending"><div class="lb">待同步</div><div class="nm" id="m-pending">—</div><div class="ft">存本地没进文档</div></div>
+    <div class="metric"><div class="lb">文档规模</div><div class="nm" id="m-doc">—</div><div class="ft" id="m-doc-ft"></div></div>
+    <div class="metric" id="c-backup"><div class="lb">备份</div><div class="nm" id="m-backup">—</div><div class="ft" id="m-backup-ft"></div></div>
   </div>
 
   <div class="cap" id="cap" style="display:none"></div>
 
-  <form class="card" id="form">
-    <label class="f" for="d">日期</label>
+  <div class="panel">
+    <div class="ph"><b id="remind">加载中…</b></div>
+  </div>
+
+  <form class="panel" id="form" style="margin-top:12px">
+    <div class="ph"><b>日期</b><span class="mono hint kbd" id="datehint"></span></div>
     <input type="date" id="d">
 
-    <div class="group" id="g-record"></div>
-    <div class="group" id="g-refl"></div>
+    <div class="sec" style="margin-top:18px">
+      <h2 id="record-title">客观事实记录</h2>
+      <div class="fgrid" id="g-record"></div>
+    </div>
 
-    <div class="actions">
+    <div class="sec" style="margin-top:18px">
+      <h2>反思</h2>
+      <div id="g-refl"></div>
+    </div>
+
+    <div class="bar">
       <button type="submit" id="btn">提交并写入文档</button>
-      <span class="hint">写不进文档时会先存本地，稍后可重试</span>
+      <span class="hint" id="barhint">写不进文档时会先存本地，稍后可重试</span>
     </div>
     <div class="result" id="result"></div>
   </form>
 
-  <div class="card">
-    <div style="display:flex;justify-content:space-between;align-items:center">
-      <div>
-        <div style="font-size:14px">待同步队列</div>
-        <div class="hint">已存本地、还没进文档的记录</div>
+  <div class="sec">
+    <h2>待同步队列</h2>
+    <div class="panel">
+      <div class="ph">
+        <span class="hint">已存本地、还没进文档的记录</span>
+        <button class="ghost" type="button" id="syncBtn" style="padding:6px 12px;font-size:13px">立即同步</button>
       </div>
-      <button class="ghost" type="button" id="syncBtn">立即同步</button>
+      <div class="rows" id="list"></div>
     </div>
-    <div class="list" id="list"></div>
   </div>
 
-  <div class="card">
-    <div style="font-size:14px">最近记录</div>
-    <div class="hint">本地回看，最近 30 条（正文仍在腾讯文档里）</div>
-    <div class="list" id="history"></div>
+  <div class="sec">
+    <h2>最近记录 <span class="tag" id="histcount"></span></h2>
+    <div class="panel">
+      <div class="hint" style="margin-bottom:8px">本地回看，最近 30 条（正文仍在腾讯文档里）</div>
+      <div class="rows" id="history"></div>
+    </div>
   </div>
 </div>
 
@@ -104,26 +81,48 @@ const ITEMS = (MODULE_CFG.record_items && MODULE_CFG.record_items.length)
 const REFLS = (MODULE_CFG.reflections && MODULE_CFG.reflections.length)
   ? MODULE_CFG.reflections : ["情绪感受","观察与细节捕捉","思考与反思","后续行动/代办启发"];
 const RECORD_LABEL = MODULE_CFG.record_label || "客观事实记录：";
-const docLink = document.getElementById("doclink");
-if (MODULE_CFG.doc_url) docLink.href = MODULE_CFG.doc_url;
+const DRAFT_KEY = "wb-diary-draft";
+const el = id => document.getElementById(id);
+
+if (MODULE_CFG.doc_url) el("doclink").href = MODULE_CFG.doc_url;
+el("record-title").textContent = RECORD_LABEL.replace(/[：:]\s*$/, "");
 
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pad = n => String(n).padStart(2,"0");
-document.getElementById("d").value = (() => { const t = new Date(); return `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`; })();
+const todayKey = () => { const t = new Date(); return `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`; };
+el("d").value = todayKey();
 
-document.getElementById("g-record").innerHTML =
-  `<div class="gt">${esc(RECORD_LABEL.replace(/[：:]\s*$/, ""))}</div>` +
-  ITEMS.map(spec => {
-    const nm = typeof spec === "string" ? spec : spec.name;
-    const ind = typeof spec === "object" && spec.indent ? " ind" : "";
-    return `<div class="item"><span class="nm${ind}">${esc(nm)}：</span>
-      <input type="text" data-item="${esc(nm)}" placeholder="一句话记下今天这件事"></div>`;
-  }).join("");
+const savedTheme = localStorage.getItem("wb-theme");
+if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
+el("theme").addEventListener("click", () => {
+  let now = document.documentElement.getAttribute("data-theme");
+  if (!now) now = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  const next = now === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  localStorage.setItem("wb-theme", next);
+});
 
-document.getElementById("g-refl").innerHTML = REFLS.map(nm =>
-  `<div class="refl"><div class="rt">${esc(nm)}：</div>
+el("g-record").innerHTML = ITEMS.map(spec => {
+  const nm = typeof spec === "string" ? spec : spec.name;
+  const ind = typeof spec === "object" && spec.indent ? "padding-left:12px;" : "";
+  return `<label class="fl" for="i-${esc(nm)}" style="${ind}">${esc(nm)}</label>
+    <input type="text" id="i-${esc(nm)}" data-item="${esc(nm)}" placeholder="一句话记下今天这件事">`;
+}).join("");
+
+el("g-refl").innerHTML = REFLS.map(nm =>
+  `<div class="rblock"><div class="rh"><b>${esc(nm)}</b><em data-count="${esc(nm)}">0 字</em></div>
     <textarea data-refl="${esc(nm)}" rows="2" placeholder="留空则写成空段"></textarea></div>`
 ).join("");
+
+function setMetric(id, value, unit, foot, cls){
+  const box = el(id);
+  if (!box) return;
+  box.innerHTML = value + (unit ? `<small>${unit}</small>` : "");
+  const card = box.closest(".metric");
+  if (card) card.className = "metric" + (cls ? " " + cls : "");
+  const f = el(id + "-ft");
+  if (f && foot !== undefined) f.textContent = foot;
+}
 
 async function jfetch(url, opt) {
   const r = await fetch(url, opt);
@@ -133,7 +132,7 @@ async function jfetch(url, opt) {
 }
 
 function showResult(ok, text) {
-  const box = document.getElementById("result");
+  const box = el("result");
   box.className = "result " + (ok ? "ok" : "err");
   box.textContent = text;
 }
@@ -143,8 +142,8 @@ const BTN_WRITE = "提交并写入文档";
 const BTN_LOCAL = "提交（存本地待同步）";
 
 async function loadCapability() {
-  const box = document.getElementById("cap");
-  const btn = document.getElementById("btn");
+  const box = el("cap");
+  const btn = el("btn");
   try {
     const c = await jfetch("/api/diary/capability");
     CAN_WRITE = !!c.can_write || !!c.backup_can_write;
@@ -162,9 +161,8 @@ async function loadCapability() {
     } else {
       box.className = "cap warn";
       box.innerHTML = `<b>当前写不进腾讯文档：</b>${esc(c.hint)}。<br>`
-        + "提交照样能存，内容不会丢；" + (c.pending
-          ? `已积压 <b>${c.pending}</b> 条待同步，` : "")
-        + "等下让我在会话里执行一次同步，就会按顺序写进文档。";
+        + "提交照样能存，内容不会丢；" + (c.pending ? `已积压 <b>${c.pending}</b> 条待同步，` : "")
+        + "等管家在会话里执行一次同步，就会按顺序写进文档。";
       if (!btn.disabled) btn.textContent = BTN_LOCAL;
     }
   } catch (e) {
@@ -179,42 +177,65 @@ async function loadState() {
     const status = await jfetch("/api/status");
     const mine = status.find(m => m.module === "diary");
     if (mine) {
-      document.getElementById("remind").textContent = mine.text || "";
-      document.getElementById("pending").textContent = mine.pending ? `待同步 ${mine.pending} 条` : "全部已同步";
+      el("remind").textContent = mine.text || "";
+      setMetric("m-pending", String(mine.pending || 0), " 条",
+        mine.pending ? "点下面立即同步" : "全部已进文档", mine.pending ? "warn" : "");
     }
-  } catch (e) { document.getElementById("remind").textContent = "读取提醒失败：" + e.message; }
+  } catch (e) { el("remind").textContent = "读取提醒失败：" + e.message; }
+
+  try {
+    const recs = await jfetch("/api/diary/records");
+    const done = (recs.records || []).some(r => r.date === todayKey());
+    setMetric("m-today", done ? "已写" : "未写", "", done ? "今天的五段已进文档" : "写完提交即进文档", done ? "good" : "warn");
+  } catch (e) { /* 记录读不到不影响主流程 */ }
+
+  try {
+    const bk = await jfetch("/api/diary/backup");
+    if (bk && bk.last && bk.last.paragraphs) {
+      setMetric("m-doc", String(bk.last.paragraphs), " 段", "约 " + Number(bk.last.chars).toLocaleString() + " 字");
+      setMetric("m-backup", bk.has_today ? "今日已备" : "待备", "",
+        "最近 " + (bk.last.time || "—") + " · 留 " + bk.keep + " 份", bk.has_today ? "good" : "warn");
+    } else {
+      setMetric("m-doc", "—", "", "还没备份过");
+      setMetric("m-backup", bk && bk.has_today ? "今日已备" : "待备", "", "留 " + (bk ? bk.keep : 30) + " 份",
+        bk && bk.has_today ? "good" : "warn");
+    }
+  } catch (e) { /* 备份摘要读不到不影响主流程 */ }
+
   await loadCapability();
   await loadPending();
   await loadHistory();
 }
 
 async function loadPending() {
-  const box = document.getElementById("list");
+  const box = el("list");
   try {
     const rows = await jfetch("/api/diary/pending");
-    if (!rows.length) { box.innerHTML = '<div class="empty">暂无待同步记录</div>'; return; }
+    if (!rows.length) { box.innerHTML = '<div class="empty">没有待同步的记录</div>'; return; }
     box.innerHTML = rows.map(r =>
-      `<div class="item-l"><span>${esc(r.date_text)}</span>
-        <span class="d">${esc(r.last_error || "等待同步")}</span></div>`).join("");
+      `<div class="row"><span>${esc(r.date_text)}</span><span class="r">${esc(r.last_error || "等待同步")}</span></div>`).join("");
   } catch (e) { box.innerHTML = `<div class="empty">读取失败：${esc(e.message)}</div>`; }
 }
 
 async function loadHistory() {
-  const box = document.getElementById("history");
+  const box = el("history");
   if (!box) return;
   try {
     const data = await jfetch("/api/diary/records");
-    if (!data.records.length) { box.innerHTML = '<div class="empty">还没有记录</div>'; return; }
+    el("histcount").textContent = (data.total || 0) + " 条";
+    if (!data.records.length) {
+      box.innerHTML = '<div class="empty">还没有记录，从上面写下今天的五段开始</div>';
+      return;
+    }
     box.innerHTML = data.records.map(r => {
-      const flag = r.status === "synced" ? '<span class="tag done">已进文档</span>' : '<span class="tag">待同步</span>';
-      return `<div class="item-l"><span>${esc(r.date_text)}<div class="hint" style="margin-top:2px">${esc(r.preview || "（正文为空）")}</div></span>${flag}</div>`;
+      const flag = r.status === "synced"
+        ? '<span class="tag done">已进文档</span>' : '<span class="tag">待同步</span>';
+      return `<div class="row"><span>${esc(r.date_text)}<div class="hint">${esc(r.preview || "（正文为空）")}</div></span><span class="r">${flag}</span></div>`;
     }).join("");
   } catch (e) { box.innerHTML = `<div class="empty">读取失败：${esc(e.message)}</div>`; }
 }
 
-document.getElementById("form").addEventListener("submit", async ev => {
-  ev.preventDefault();
-  const btn = document.getElementById("btn");
+function collect() {
   const items = {}, reflections = {};
   let filled = 0;
   document.querySelectorAll("input[data-item]").forEach(t => {
@@ -225,17 +246,68 @@ document.getElementById("form").addEventListener("submit", async ev => {
     reflections[t.dataset.refl] = t.value.trim();
     if (t.value.trim()) filled++;
   });
+  return { items, reflections, filled };
+}
+
+function saveDraft() {
+  const { items, reflections } = collect();
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ date: el("d").value, items, reflections }));
+  } catch (e) { /* 隐私模式下写不了，忽略 */ }
+}
+
+function restoreDraft() {
+  let raw = null;
+  try { raw = localStorage.getItem(DRAFT_KEY); } catch (e) { return; }
+  if (!raw) return;
+  let d;
+  try { d = JSON.parse(raw); } catch (e) { return; }
+  let any = false;
+  document.querySelectorAll("input[data-item]").forEach(t => {
+    const v = (d.items || {})[t.dataset.item];
+    if (v) { t.value = v; any = true; }
+  });
+  document.querySelectorAll("textarea[data-refl]").forEach(t => {
+    const v = (d.reflections || {})[t.dataset.refl];
+    if (v) { t.value = v; any = true; }
+  });
+  if (d.date) el("d").value = d.date;
+  if (any) el("barhint").textContent = "已恢复上次没提交的草稿；提交后会自动清空";
+  updateCounts();
+}
+
+function updateCounts() {
+  const cur = {};
+  document.querySelectorAll("textarea[data-refl]").forEach(t => { cur[t.dataset.refl] = t.value.length; });
+  document.querySelectorAll("[data-count]").forEach(e => {
+    const n = cur[e.dataset.count] || 0;
+    e.textContent = n ? n + " 字" : "0 字";
+  });
+}
+
+document.addEventListener("input", ev => {
+  if (ev.target.matches("input[data-item],textarea[data-refl]")) { updateCounts(); saveDraft(); }
+});
+
+async function submitForm() {
+  const btn = el("btn");
+  if (btn.disabled) return;
+  const { items, reflections, filled } = collect();
   if (!filled) { showResult(false, "全部为空，先写点什么"); return; }
 
   btn.disabled = true; btn.textContent = "提交中…";
   try {
     const res = await jfetch("/api/diary/submit", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date: document.getElementById("d").value, items, reflections })
+      body: JSON.stringify({ date: el("d").value, items, reflections })
     });
     if (res.synced) {
-      showResult(true, "已追加到腾讯文档末尾：" + (res.append ? res.append.date : "") + `（${res.append ? res.append.paragraphs : 0} 段）`);
+      showResult(true, "已追加到腾讯文档末尾：" + (res.append ? res.append.date : "")
+        + `（${res.append ? res.append.paragraphs : 0} 段）` + (res.backup ? "。" + res.backup : ""));
       document.querySelectorAll("input[data-item],textarea[data-refl]").forEach(t => t.value = "");
+      try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
+      updateCounts();
+      el("barhint").textContent = "写不进文档时会先存本地，稍后可重试";
     } else {
       showResult(false, res.message + (res.saved_hint ? "。" + res.saved_hint : ""));
     }
@@ -245,9 +317,15 @@ document.getElementById("form").addEventListener("submit", async ev => {
     btn.disabled = false; btn.textContent = CAN_WRITE ? BTN_WRITE : BTN_LOCAL;
     await loadState();
   }
+}
+
+el("form").addEventListener("submit", ev => { ev.preventDefault(); submitForm(); });
+
+document.addEventListener("keydown", ev => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); submitForm(); }
 });
 
-document.getElementById("syncBtn").addEventListener("click", async ev => {
+el("syncBtn").addEventListener("click", async ev => {
   const btn = ev.currentTarget;
   btn.disabled = true; btn.textContent = "同步中…";
   try {
@@ -263,6 +341,9 @@ document.getElementById("syncBtn").addEventListener("click", async ev => {
   }
 });
 
+el("d").addEventListener("change", saveDraft);
+restoreDraft();
+el("datehint").textContent = "Ctrl+Enter 提交";
 loadState();
 </script>
 </body>

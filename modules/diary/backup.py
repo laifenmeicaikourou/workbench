@@ -138,6 +138,38 @@ def ensure_daily(cfg: dict) -> dict:
                 "message": f"写入前的自动备份没跑成（{type(exc).__name__}: {exc}），不影响写入"}
 
 
+def summary(cfg: dict) -> dict:
+    """给首页看的备份摘要：今日备没备、最近一次多大、留了几份。"""
+    auto = sorted(_dir().glob(f"{ONLINE_PREFIX}*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
+    local = sorted(_dir().glob(f"{LOCAL_PREFIX}*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    last: dict = {}
+    if auto:
+        try:
+            text = auto[0].read_text(encoding="utf-8")
+            lines = text.split("\n")
+            last = {"name": auto[0].name,
+                    "time": f"{datetime.fromtimestamp(auto[0].stat().st_mtime):%m-%d %H:%M}",
+                    "paragraphs": len(lines),
+                    "chars": len(text.replace("\n", ""))}
+        except OSError:
+            last = {"name": auto[0].name, "time": "", "paragraphs": 0, "chars": 0}
+    recent = []
+    for p in sorted(_dir().glob("*"), key=lambda x: x.stat().st_mtime, reverse=True):
+        if not p.is_file() or not (p.name.startswith(ONLINE_PREFIX) or p.name.startswith(LOCAL_PREFIX)):
+            continue
+        recent.append({"name": p.name,
+                       "kind": "线上全文" if p.name.startswith(ONLINE_PREFIX) else "本地副本",
+                       "time": f"{datetime.fromtimestamp(p.stat().st_mtime):%m-%d %H:%M}",
+                       "kb": round(p.stat().st_size / 1024, 1)})
+        if len(recent) >= 6:
+            break
+
+    manual = [p for p in _dir().glob("*.txt") if not p.name.startswith(ONLINE_PREFIX)]
+    return {"has_today": has_today(), "keep": _keep(cfg),
+            "auto_count": len(auto), "local_count": len(local), "last": last,
+            "recent": recent, "manual_count": len(manual)}
+
+
 def listing(cfg: dict) -> dict:
     """现有备份清单，供命令行查看。"""
     rows = []

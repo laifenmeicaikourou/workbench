@@ -20,33 +20,158 @@ from .registry import enabled_modules
 
 INDEX_HTML = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>个人工作台</title>
+<link rel="stylesheet" href="/assets/theme.css">
 <style>
- body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:#f6f7f9;color:#1f2328}
- .wrap{max-width:760px;margin:0 auto;padding:40px 20px}
- h1{font-size:22px;margin:0 0 6px}
- p.sub{color:#6b7280;font-size:13px;margin:0 0 28px}
- .card{display:block;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:18px 20px;margin-bottom:12px;text-decoration:none;color:inherit}
- .card:hover{border-color:#9ca3af}
- .card h2{font-size:15px;margin:0 0 4px}
- .card span{font-size:13px;color:#6b7280}
- .off{opacity:.5;cursor:not-allowed}
-</style></head><body><div class="wrap">
-<h1>个人工作台</h1><p class="sub">各模块数据独立存放，互不读取。</p>
-<!--CARDS-->
-</div></body></html>"""
+ .today{font-size:13px;color:var(--muted);margin:0}
+</style></head><body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <h1>个人工作台</h1>
+      <p class="today" id="today">—</p>
+    </div>
+    <div class="tools"><button class="ghost" type="button" id="theme" title="切换深浅色">深浅</button></div>
+  </div>
+
+  <div class="metrics" id="metrics">
+    <div class="metric"><div class="lb">今天</div><div class="nm" id="m-today">—</div><div class="ft" id="m-today-ft"></div></div>
+    <div class="metric"><div class="lb">待同步</div><div class="nm" id="m-pending">—</div><div class="ft">存本地没进文档</div></div>
+    <div class="metric"><div class="lb">文档规模</div><div class="nm" id="m-doc">—</div><div class="ft" id="m-doc-ft"></div></div>
+    <div class="metric"><div class="lb">备份</div><div class="nm" id="m-backup">—</div><div class="ft" id="m-backup-ft"></div></div>
+  </div>
+
+  <div class="sec">
+    <h2>模块</h2>
+    <div class="tiles" id="tiles"><!--CARDS--></div>
+  </div>
+
+  <div class="sec">
+    <h2>今日提醒</h2>
+    <div class="panel" id="remind"><div class="empty">读取中…</div></div>
+  </div>
+
+  <div class="sec">
+    <h2>备份</h2>
+    <div class="panel" id="backups"><div class="empty">读取中…</div></div>
+  </div>
+</div>
+<script>
+(function(){
+  var el = function(id){ return document.getElementById(id); };
+  var themeBtn = el("theme");
+  var saved = localStorage.getItem("wb-theme");
+  if (saved) document.documentElement.setAttribute("data-theme", saved);
+  themeBtn.addEventListener("click", function(){
+    var now = document.documentElement.getAttribute("data-theme");
+    if (!now) now = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    var next = now === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("wb-theme", next);
+  });
+
+  var d = new Date();
+  var wk = ["星期日","星期一","星期二","星期三","星期四","星期五","星期六"];
+  el("today").textContent = "今天是 " + d.getFullYear() + "年" + (d.getMonth()+1) + "月" + d.getDate() + "日 " + wk[d.getDay()];
+
+  function setMetric(id, value, unit, foot, cls){
+    var box = el(id);
+    box.innerHTML = value + (unit ? "<small>" + unit + "</small>" : "");
+    var card = box.closest(".metric");
+    card.className = "metric" + (cls ? " " + cls : "");
+    if (foot !== undefined && el(id + "-ft")) el(id + "-ft").textContent = foot;
+  }
+
+  var get = function(u){ return fetch(u).then(function(r){ return r.json(); }).catch(function(){ return null; }); };
+
+  Promise.all([get("/api/status"), get("/api/diary/records"), get("/api/diary/backup")]).then(function(res){
+    var status = res[0], records = res[1], backup = res[2];
+    var diary = (status || []).filter(function(m){ return m.module === "diary"; })[0];
+
+    var pending = diary ? (diary.pending || 0) : 0;
+    var todayDone = false;
+    if (records && records.records) {
+      var key = d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+      todayDone = records.records.some(function(r){ return r.date === key; });
+    }
+    setMetric("m-today", todayDone ? "已写" : "未写", "", todayDone ? "今天的五段已进文档" : "21:00 提醒，写完直接进文档", todayDone ? "good" : "warn");
+    setMetric("m-pending", String(pending), " 条", pending ? "点下面日记去同步" : "全部已进文档", pending ? "warn" : "");
+
+    if (backup && backup.last && backup.last.paragraphs) {
+      var words = backup.last.chars;
+      setMetric("m-doc", String(backup.last.paragraphs), " 段", "约 " + words.toLocaleString() + " 字");
+    } else {
+      setMetric("m-doc", "—", "", "还没备份过");
+    }
+    if (backup) {
+      setMetric("m-backup", backup.has_today ? "今日已备" : "待备", "",
+        backup.last && backup.last.time ? "最近 " + backup.last.time + " · 留 " + backup.keep + " 份" : "留 " + backup.keep + " 份",
+        backup.has_today ? "good" : "warn");
+    }
+
+    var box = el("remind");
+    if (!status || !status.length) { box.innerHTML = '<div class="empty">没有启用的模块</div>'; return; }
+    box.innerHTML = '<div class="rows">' + status.map(function(m){
+      var when = m.time ? '<span class="mono">' + m.time + '</span> ' : "";
+      return '<div class="row"><span>' + when + m.title + '：' + (m.text || "") + '</span><span class="r">' +
+        (m.href ? '<a href="' + m.href + '" target="_blank" rel="noopener">打开</a>' : "") + '</span></div>';
+    }).join("") + "</div>";
+  });
+
+  get("/api/diary/backup").then(function(bk){
+    var box = el("backups");
+    if (!bk || !bk.recent || !bk.recent.length) {
+      box.innerHTML = '<div class="empty">还没自动备份过，下次写日记时会自动备一份<a href="/modules/diary/">去写日记</a></div>';
+      return;
+    }
+    box.innerHTML = '<div class="rows">' + bk.recent.map(function(f){
+      return '<div class="row"><span>' + f.name + '<span class="hint"> · ' + f.kind + '</span></span>' +
+        '<span class="r mono">' + f.time + ' · ' + f.kb + ' KB</span></div>';
+    }).join("") + '<div class="row"><span class="hint">自动备份各留 ' + bk.keep + ' 份，手打快照 ' +
+      bk.manual_count + ' 份不动</span><span class="r"></span></div></div>';
+  });
+})();
+</script>
+</body></html>"""
+
+
+ASSETS = ROOT / "assets"
+_TYPES = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+          ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+          ".woff2": "font/woff2"}
+
+
+def _asset(path: str) -> tuple[bytes, str] | None:
+    """读 assets/ 下的静态文件；只认白名单后缀，挡掉 ../ 越界。"""
+    name = path.split("/assets/", 1)[-1]
+    if not name or ".." in name or "/" in name or "\\\\" in name:
+        return None
+    target = ASSETS / name
+    ctype = _TYPES.get(target.suffix.lower())
+    if not ctype or not target.is_file():
+        return None
+    try:
+        return target.read_bytes(), ctype
+    except OSError:
+        return None
 
 
 def _index_page(cfg: dict) -> bytes:
     cards = []
     for name, spec in enabled_modules(cfg).items():
         cards.append(
-            f'<a class="card" href="/modules/{name}/"><h2>{spec.get("title", name)}</h2>'
-            f'<span>{(spec.get("desc") or "")}</span></a>'
+            f'<a class="tile" href="/modules/{name}/"><div class="tt"><b>{spec.get("title", name)}</b>'
+            f'<span>{((cfg.get("reminders") or {}).get(name) or spec.get("default_time") or "")}</span></div>'
+            f'<p>{(spec.get("desc") or "")}</p><span class="go">进去 →</span></a>'
         )
-    for name, title in (("money", "记账"), ("csdn", "CSDN 文章")):
+    for name in ("money", "csdn"):
+        spec = (cfg.get("modules") or {}).get(name) or {}
+        title = spec.get("title") or name
         if name not in enabled_modules(cfg):
-            cards.append(f'<div class="card off"><h2>{title}</h2><span>未启用</span></div>')
+            desc = spec.get("desc") or "这块还没打开"
+            cards.append(f'<div class="tile off"><div class="tt"><b>{title}</b><span>还没打开</span></div>'
+                         f'<p>{desc}</p><p class="hint" style="margin-top:auto;padding-top:10px">想用跟我说一声，打开就行</p></div>')
     return INDEX_HTML.replace("<!--CARDS-->", "\n".join(cards)).encode("utf-8")
 
 
@@ -78,6 +203,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/":
             return self._send(200, _index_page(self.cfg), "text/html; charset=utf-8")
+
+        if path.startswith("/assets/"):
+            got = _asset(path)
+            if got is None:
+                return self._json({"ok": False, "error": "not found"}, 404)
+            body, ctype = got
+            return self._send(200, body, ctype)
 
         if path == "/api/status":
             return self._json(reminder.status(self.cfg))

@@ -263,6 +263,11 @@ def capability(cfg: dict, payload: dict) -> dict:
     return info
 
 
+def backup_status(cfg: dict, payload: dict) -> dict:
+    """首页用：备份摘要（只读文件目录，不联网）。"""
+    return backup.summary(cfg)
+
+
 def build_reminder(cfg: dict) -> dict:
     mc = module_cfg(cfg, "diary")
     today = date.today().isoformat()
@@ -292,6 +297,6 @@ MODULE = {
     "desc": "五段式日记，提交后按原档格式追加到腾讯文档末尾",
     "default_time": "21:00",
     "api": {"submit": handle_submit, "sync": handle_sync, "records": list_records,
-            "capability": capability},
+            "capability": capability, "backup": backup_status},
     "reminder": build_reminder,
 }
