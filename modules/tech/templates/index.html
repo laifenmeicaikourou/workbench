@@ -63,6 +63,9 @@
          color:var(--muted);margin-left:8px;font-weight:400}
   .vkind.new{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 32%,transparent)}
   .vrow.idle .vname,.vrow.idle .vact,.vrow.idle .vmeta{opacity:.5}
+  .trend{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.9}
+  .trend a{color:var(--ink);text-decoration:none;font-family:var(--mono);font-size:12px}
+  .trend a:hover{color:var(--accent)}
 </style></head><body>
 <div class="wrap">
   <div class="hdr">
@@ -96,6 +99,8 @@
       <b>豆包</b>与字节 Seed 并作一条：豆包本体不开源（只在火山引擎走 API），豆包官网、电脑版下载页、
       Seed 官网都是前端渲染，抓不到版本号和发布记录，所以这里看的是字节 Seed 公开的模型能力发布；
       不拿 App 商店的版本号充数。<br>
+      <b>厂商块下面那行小字</b>是全球趋势榜里的国产模型——同一批国产模型换个角度看：
+      它们在世界涨星榜上排第几，排第一也照样列出来。<br>
       <b>中文</b>来自免费翻译接口，每天额度有限，用完就只显示英文，第二天自动恢复，不会假装翻过。
     </div>
   </div>
@@ -108,6 +113,7 @@
   <div class="sec">
     <h2>国产厂商动态 <span class="cnt" id="cnt-vendor"></span></h2>
     <div class="panel" id="vendor"><div class="empty2">读取中…</div></div>
+    <div class="trend" id="cn-trend"></div>
   </div>
 
   <div class="sec">
@@ -216,6 +222,17 @@
     }).join("");
   }
 
+  // 国产模型在世界榜上的名次：跟厂商动态同一块，只是换个角度看国产模型
+  function renderTrend(rows){
+    var box = el("cn-trend");
+    rows = rows || [];
+    if (!rows.length) { box.innerHTML = ""; return; }
+    box.innerHTML = "这些是国内团队的模型仓库，正在全球涨星榜上：" + rows.map(function(x){
+      return '<a href="' + esc(x.url) + '" target="_blank" rel="noopener">#' +
+        x.rank + " " + esc(String(x.name).split("/").pop()) + "</a>";
+    }).join("　");
+  }
+
   function renderNews(rows){
     var box = el("news");
     el("cnt-news").textContent = rows && rows.length ? rows.length + " 条" : "";
@@ -238,6 +255,7 @@
     if (!d || d.empty) {
       renderHot([], 0, [], [], 4);
       renderVendors([], 0);
+      renderTrend([]);
       renderNews([]);
       el("sub").textContent = "点「抓取最新」联网抓一次";
       return;
@@ -248,6 +266,7 @@
     renderHot(d.hot, d.hot_total, d.hot_top, d.hot_failed,
               (d.hot_sources || []).length || 4);
     renderVendors(d.vendors, d.vendors_alive);
+    renderTrend(d.cn_trending);
     renderNews(d.news);
     if (d.translate_quota_out) {
       toast("中文翻译的免费额度今天用完了，英文照常显示，明天自动恢复。", true);

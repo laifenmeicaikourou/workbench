@@ -25,9 +25,6 @@
   .toast.warn{background:var(--warn-surface);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 28%,transparent)}
   .empty2{padding:18px 0;color:var(--muted);font-size:13px}
   .cnt{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:8px;font-weight:400}
-  .vtrend{font-size:12px;color:var(--muted);margin-top:12px;line-height:1.9}
-  .vtrend a{color:var(--ink);text-decoration:none;font-family:var(--mono);font-size:12px}
-  .vtrend a:hover{color:var(--accent)}
 </style></head><body>
 <div class="wrap">
   <div class="hdr">
@@ -69,11 +66,6 @@
   <div class="sec">
     <h2>本月热门 <span class="cnt" id="cnt-monthly"></span></h2>
     <div class="panel" id="monthly"><div class="empty2">读取中…</div></div>
-  </div>
-
-  <div class="sec">
-    <h2>全球趋势榜里的国产模型</h2>
-    <div class="panel" id="cn-trend"><div class="empty2">读取中…</div></div>
   </div>
 </div>
 <script>
@@ -128,26 +120,11 @@
     }).join("") + "</div>";
   }
 
-  function renderTrend(rows){
-    var box = el("cn-trend");
-    rows = rows || [];
-    if (!rows.length) {
-      box.innerHTML = '<div class="empty2">这次趋势榜里没看到国产模型（全球榜本来就以英文项目为主）</div>';
-      return;
-    }
-    box.innerHTML = '<div class="vtrend">这些是国内团队的模型仓库，正在全球涨星榜上：' +
-      rows.map(function(x){
-        return '<a href="' + esc(x.url) + '" target="_blank" rel="noopener">#' +
-          x.rank + " " + esc(String(x.name).split("/").pop()) + "</a>";
-      }).join("　") + '</div>';
-  }
-
   function paint(d){
     if (!d || d.empty) {
       renderRepos("daily", "cnt-daily", [], "", d && d.message ? esc(d.message) : "点右上角「抓取最新」", "今日");
       renderRepos("weekly", "cnt-weekly", [], "", "还没抓过", "本周");
       renderRepos("monthly", "cnt-monthly", [], "", "还没抓过", "本月");
-      renderTrend([]);
       el("sub").textContent = "点「抓取最新」联网抓一次";
       return;
     }
@@ -157,7 +134,6 @@
     renderRepos("daily", "cnt-daily", d.daily, d.daily_note, "今天没有达标的新项目", "今日");
     renderRepos("weekly", "cnt-weekly", d.weekly, d.weekly_note, "这周没有达标的新项目", "本周");
     renderRepos("monthly", "cnt-monthly", d.monthly, d.monthly_note, "这个月没有达标的新项目", "本月");
-    renderTrend(d.cn_trending);
     if (d.translate_quota_out) {
       toast("中文翻译的免费额度今天用完了，英文照常显示，明天自动恢复。", true);
     } else if (d.errors && d.errors.length) {

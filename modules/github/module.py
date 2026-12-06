@@ -1,4 +1,4 @@
-"""GitHub 热门：官方 Trending 的日 / 周 / 月涨星榜 + 全球趋势榜里的国产模型。
+"""GitHub 热门：官方 Trending 的日 / 周 / 月涨星榜。
 
 数据不在这个模块里抓：抓取的那一大团（热搜、厂商模型、资讯、三榜、翻译）
 已经写在 modules/tech/module.py，共用 data/tech/cache.json。
@@ -7,14 +7,16 @@
 为什么不各抓一份：GitHub Trending 一天点几次就会被限流，两份缓存还会出现
 「科技页说日榜 10 个、GitHub 页说 0 个」这种自相矛盾。一份缓存、两处切片的
 唯一代价是点 GitHub 页的「抓取最新」会顺带把热搜也刷了（几十 KB 的事）。
+
+「全球趋势榜里的国产模型」不在这儿：它讲的是国产模型的名次，
+已经挪回科技热点页，贴在国产厂商动态下面。
 """
 from __future__ import annotations
 
 from modules.tech import module as tech
 
 _BOARD_KEYS = ("daily", "weekly", "monthly",
-               "daily_note", "weekly_note", "monthly_note",
-               "cn_trending")
+               "daily_note", "weekly_note", "monthly_note")
 
 
 def _slice(d: dict) -> dict:
