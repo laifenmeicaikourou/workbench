@@ -154,73 +154,27 @@ def tail_index(cfg: dict, file_id: str) -> int:
     return max(ends)
 
 
-def _next_index(resp: dict, fallback: int) -> int:
-    for key in ("next_index", "nextIndex"):
-        if isinstance(resp.get(key), int):
-            return resp[key]
-    inner = resp.get("data")
-    if isinstance(inner, dict):
-        for key in ("next_index", "nextIndex"):
-            if isinstance(inner.get(key), int):
-                return inner[key]
-    return fallback
-
-
 def append_entry(cfg: dict, file_id: str, blocks: list[dict], body_fmt: dict | None = None) -> dict:
     """按给定的段落序列追加到文档末尾。
 
     blocks 每项：{"text": 段落文本, "level": "1"=标题/"0"=正文, "fmt": 文本格式字典}
 
-    提速做法（2026-12-06 实测）：
-    - 标题类（level=1）逐条插入，因为需要独立的 Heading 级别；
-    - 其余所有行合成「一个段落」一次插入（行间用 \\n 软换行），视觉与原档一致；
-    - 再调用一次 update_text_property 按字符区间把标签行刷成加粗，
-      避免「一行一次网络往返」（原来 15 行 ≈ 30 秒，现在约 4 次调用 ≈ 8 秒）。
+    走 batch_write（2026-12-06 实测结论）：
+    - 一次调用写入全部段落，每段是**独立段落**，服务端按块序推导位置、整批原子；
+    - 早前用「\\n 合并成一段」省时间，实测腾讯文档不把 \\n 渲染成换行，整篇挤成一行，已废弃；
+    - 实测 16 段约 3.5 秒，比逐段插入（约 30 秒）快一个数量级。
     """
-    idx = tail_index(cfg, file_id)
-    start = idx
-    written: list[str] = []
+    fmt_default = body_fmt or {"bold": False, "font_size": 10.5, "font_family": "宋体"}
+    batch = []
+    for block in blocks:
+        args = {"text": block.get("text", ""), "level": str(block.get("level", "0")),
+                "text_format": block.get("fmt") or fmt_default}
+        batch.append({"block": "paragraph",
+                      "calls": [{"tool": "insert_paragraph_with_text", "args": args}]})
 
-    # 1) 标题段（Heading）
-    i = 0
-    while i < len(blocks) and str(blocks[i].get("level", "0")) == "1":
-        block = blocks[i]
-        text = block.get("text", "")
-        args = {"file_id": file_id, "idx": idx, "text": text, "level": "1"}
-        if block.get("fmt"):
-            args["text_format"] = block["fmt"]
-        resp = call(cfg, "doc-mcp", "insert_paragraph_with_text", args)
-        idx = _next_index(resp, idx + len(text) + 1)
-        written.append(text)
-        i += 1
-
-    # 2) 其余正文合并为单个段落
-    rest = blocks[i:]
-    fmt_body = body_fmt or {"bold": False, "font_size": 10.5, "font_family": "宋体"}
-    if rest:
-        parts: list[str] = []
-        spans: list[tuple[int, int, bool]] = []
-        pos = 0
-        for block in rest:
-            text = block.get("text", "")
-            parts.append(text)
-            spans.append((pos, pos + len(text), bool((block.get("fmt") or {}).get("bold"))))
-            pos += len(text) + 1  # +1 是行间软换行
-        merged = "\n".join(parts)
-
-        resp = call(cfg, "doc-mcp", "insert_paragraph_with_text",
-                    {"file_id": file_id, "idx": idx, "text": merged, "level": "0",
-                     "text_format": fmt_body})
-        next_idx = _next_index(resp, idx + len(merged) + 1)
-        body_start = next_idx - len(merged) - 1  # 段落起点 = 结束位置 - 正文长度 - 段落标记
-
-        ranges = [{"begin": body_start + a, "end": body_start + b - 1}
-                  for a, b, bold in spans if bold and b > a]
-        if ranges:
-            call(cfg, "doc-mcp", "update_text_property",
-                 {"file_id": file_id, "ranges": ranges, "property": {"bold": True}})
-
-        idx = next_idx
-        written.extend(parts)
-
-    return {"from_index": start, "next_index": idx, "paragraphs": written}
+    payload: dict = {"file_id": file_id, "blocks": batch}
+    if not cfg.get("tencent_docs", {}).get("batch_append_to_end"):
+        payload["idx"] = tail_index(cfg, file_id)  # 保留旧行为：显式给末尾坐标
+    resp = call(cfg, "doc-mcp", "batch_write", payload)
+    return {"paragraphs": [b.get("text", "") for b in blocks],
+            "anchors": resp.get("anchors") or []}
