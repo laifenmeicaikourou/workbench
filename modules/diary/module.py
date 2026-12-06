@@ -180,6 +180,8 @@ def handle_sync(cfg: dict, payload: dict) -> dict:
             failed.append({"id": rec["id"], "date": rec.get("date_text"), "error": hint})
             break  # 连续失败通常是凭据问题，停下别硬刷
     msg = f"同步成功 {len(done)} 条，失败 {len(failed)} 条"
+    if done:
+        td.record_success()
     if failed:
         msg = f"没能同步：{failed[0]['error']}"
     return {"synced": done, "failed": failed, "message": msg}
@@ -189,9 +191,18 @@ def capability(cfg: dict, payload: dict) -> dict:
     """本进程现在能不能写腾讯文档；不能就明说原因，别让人对着报错猜。"""
     info = td.probe(cfg)
     pending = len(storage.list_records("diary", storage.INBOX))
-    info.update(pending=pending,
-                note=("" if info["can_write"] else
-                      "现在提交仍会保存到本地待同步队列，等管家在会话里执行一次同步就会写进文档。"))
+    meta = td.cred_meta()
+    info.update(pending=pending, cred_exported_at=meta.get("exported_at"),
+                last_ok=meta.get("last_ok"))
+    if info["can_write"]:
+        info["note"] = ""
+    else:
+        note = "现在提交仍会保存到本地待同步队列，等管家在会话里执行一次同步就会写进文档。"
+        exported = meta.get("exported_at")
+        if exported and info.get("reason") in ("no_token", "no_reply", "sandbox", "other"):
+            note = (f"本地凭据导出于 {exported}，现在多半已失效——"
+                    f"让管家刷新一次凭据（save-cred）即可恢复。{note}")
+        info["note"] = note
     return info
 
 

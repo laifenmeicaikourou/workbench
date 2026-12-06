@@ -20,6 +20,9 @@ DEBUG_LOG = Path(__file__).resolve().parents[2] / "data" / "sync-debug.log"
 # CODEBUDDY_MCP_CONFIG，腾讯文档 CLI 会直接 ERROR:no_token。把凭据落在这个文件里，
 # 由 workbench.py save-cred 在会话内刷新，服务侧读出来注入子进程即可。
 CRED_FILE = Path(__file__).resolve().parents[2] / "data" / "mcp-config.json"
+# 凭据台账：记录何时导出、最后一次成功写入的时间。凭据会不会失效没人能提前知道，
+# 但"导出于哪一刻、上次成功是哪一刻"是能记下来的——把不确定变成可观察。
+CRED_META = Path(__file__).resolve().parents[2] / "data" / "cred-meta.json"
 
 # 英文/机器错误 → 人能看懂的一句话。原始信息附在括号里，便于排查但不影响阅读。
 MSG_NO_TOKEN = ("当前网页服务拿不到腾讯文档登录票据（说明它不是在工作台会话里启动的）。"
@@ -200,9 +203,34 @@ def save_cred() -> dict:
             pass
     except OSError as exc:
         return {"ok": False, "message": f"写入失败：{exc}"}
+    _save_meta(exported_at=datetime.now().isoformat(timespec="seconds"))
     return {"ok": True,
             "message": f"凭据已保存（{CRED_FILE.stat().st_size} 字节）。"
                        f"在有效期内，双击启动的服务也能直接同步；过期后重跑一次本命令"}
+
+
+def cred_meta() -> dict:
+    """读取凭据台账（导出时间 / 上次成功时间）。"""
+    try:
+        data = json.loads(CRED_META.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_meta(**kw) -> None:
+    meta = cred_meta()
+    meta.update(kw)
+    try:
+        CRED_META.parent.mkdir(parents=True, exist_ok=True)
+        CRED_META.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def record_success() -> None:
+    """记下这次写入成功的时间，用来判断凭据到底撑了多久。"""
+    _save_meta(last_ok=datetime.now().isoformat(timespec="seconds"))
 
 
 def doctor(cfg: dict) -> dict:

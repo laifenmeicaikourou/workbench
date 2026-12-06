@@ -8,6 +8,7 @@
     python workbench.py sync [模块名]     把待同步记录写回外部系统
     python workbench.py doctor           检查环境与凭据
     python workbench.py save-cred        把当前会话凭据存到本地（供独立启动的服务用）
+    python workbench.py autosync         有积压就同步一次（管家进会话先跑）
 """
 from __future__ import annotations
 
@@ -83,6 +84,29 @@ def cmd_doctor() -> int:
     return 0
 
 
+def cmd_autosync() -> int:
+    """有积压就同步，没积压就安静退出。管家每次进会话先跑这条。"""
+    cfg = config.load()
+    touched = 0
+    for name, spec in enabled_modules(cfg).items():
+        pending = len(storage.list_records(name, storage.INBOX))
+        if not pending:
+            continue
+        fn = (spec.get("api") or {}).get("sync")
+        if not callable(fn):
+            continue
+        try:
+            res = fn(cfg, {})
+        except Exception as exc:
+            print(f"{name}：同步异常 {type(exc).__name__}: {exc}")
+            continue
+        print(f"{name}：{res.get('message')}（原积压 {pending} 条）")
+        touched += 1
+    if not touched:
+        print("无待同步")
+    return 0
+
+
 def cmd_save_cred() -> int:
     """把当前会话的腾讯文档凭据存一份到本地，供双击启动的服务使用。"""
     from modules.diary import sync_tencent as td
@@ -106,6 +130,8 @@ def main(argv: list[str]) -> int:
         return cmd_doctor()
     if cmd == "save-cred":
         return cmd_save_cred()
+    if cmd == "autosync":
+        return cmd_autosync()
     print(__doc__)
     return 1
 
