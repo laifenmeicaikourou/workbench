@@ -4,82 +4,87 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>记账 · 工作台</title>
+<link rel="stylesheet" href="/assets/theme.css">
 <style>
-  :root{--bg:#f6f7f9;--card:#fff;--line:#e5e7eb;--ink:#1f2328;--muted:#6b7280;--accent:#1f4837;--ok:#0f6b4f;--warn:#9a5b00}
-  *{box-sizing:border-box}
-  body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.65}
-  .wrap{max-width:760px;margin:0 auto;padding:36px 20px 64px}
-  a.back{color:var(--muted);text-decoration:none;font-size:13px}
-  a.back:hover{color:var(--ink)}
-  h1{font-size:21px;margin:14px 0 4px}
-  .sub{color:var(--muted);font-size:13px;margin:0 0 22px}
-  .bar{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin-bottom:18px;font-size:14px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin-bottom:16px}
-  label.f{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
-  .grid{display:flex;gap:12px;flex-wrap:wrap}
-  .field{flex:1 1 140px}
-  input,select{font:inherit;width:100%;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit}
-  input:focus,select:focus{outline:2px solid rgba(31,72,55,.18);border-color:#9ca3af}
-  .actions{display:flex;align-items:center;gap:12px;margin-top:18px}
-  button{font:inherit;padding:9px 20px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
-  button:disabled{opacity:.55;cursor:not-allowed}
-  .result{margin-top:14px;font-size:13px;padding:10px 12px;border-radius:8px;display:none}
-  .result.ok{display:block;background:#eff7f3;color:var(--ok)}
-  .result.err{display:block;background:#fdf4e6;color:var(--warn)}
-  .sum{display:flex;gap:22px;font-size:13px;color:var(--muted);margin-bottom:10px}
+  /* theme.css 没覆盖的两个控件，按同一套变量补齐 */
+  select,input[type=number]{font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);width:100%}
+  select:focus,input[type=number]:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}
   table{width:100%;border-collapse:collapse;font-size:13px}
-  th{text-align:left;color:var(--muted);font-weight:400;padding:6px 8px;border-bottom:1px solid var(--line)}
-  td{padding:7px 8px;border-bottom:1px dashed var(--line)}
+  th{text-align:left;color:var(--muted);font-weight:400;padding:7px 8px;border-bottom:1px solid var(--line)}
+  td{padding:8px;border-bottom:1px solid var(--line)}
   td.num{text-align:right;font-variant-numeric:tabular-nums}
   tr:last-child td{border-bottom:0}
-  .empty{font-size:13px;color:var(--muted)}
-  .note{font-size:12px;color:var(--muted);margin-top:10px}
 </style>
 </head>
 <body>
 <div class="wrap">
   <a class="back" href="/">← 返回工作台</a>
-  <h1>记账</h1>
-  <p class="sub">支付宝、微信账单没有可用查询接口，这里只做手动登记与提醒</p>
-
-  <div class="bar" id="remind">加载中…</div>
-
-  <form class="card" id="form">
-    <div class="grid">
-      <div class="field"><label class="f" for="d">日期</label><input type="date" id="d"></div>
-      <div class="field"><label class="f" for="kind">类型</label>
-        <select id="kind"><option>支出</option><option>收入</option></select></div>
-      <div class="field"><label class="f" for="amount">金额（元）</label>
-        <input type="number" id="amount" step="0.01" min="0" placeholder="可留空，只写备注"></div>
-      <div class="field"><label class="f" for="cat">分类</label>
-        <input type="text" id="cat" placeholder="吃饭 / 交通 / 日用"></div>
+  <div class="hdr">
+    <div>
+      <h1>记账</h1>
+      <p class="sub">账目平时记在您自己的软件里，这里想记也可以记一笔</p>
     </div>
-    <div style="margin-top:12px"><label class="f" for="note">备注</label>
-      <input type="text" id="note" placeholder="买了什么"></div>
-    <div class="actions">
-      <button type="submit" id="btn">记一笔</button>
-      <span class="note" style="margin:0">金额和备注至少填一个</span>
-    </div>
-    <div class="result" id="result"></div>
-  </form>
+    <div class="tools"><button class="ghost" type="button" id="theme">深浅</button></div>
+  </div>
 
-  <div class="card">
-    <div class="sum" id="sum"></div>
-    <div id="list"></div>
-    <div class="note">数据只存本地 data/money/，不上传、不进 Git。</div>
+  <div class="cap" id="remind">加载中…</div>
+
+  <div class="metrics" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+    <div class="metric"><div class="lb">今天</div><div class="nm" id="m-count">—</div><div class="ft">今天记的笔数</div></div>
+    <div class="metric"><div class="lb">累计支出</div><div class="nm" id="m-spend">—</div><div class="ft">所有记录的支出合计</div></div>
+    <div class="metric"><div class="lb">累计收入</div><div class="nm" id="m-income">—</div><div class="ft">所有记录的收入合计</div></div>
+  </div>
+
+  <div class="panel">
+    <div class="ph"><b>记一笔</b><span class="mono hint">金额和备注至少填一个</span></div>
+    <form id="form">
+      <div class="fgrid">
+        <label class="fl" for="d">日期</label><input type="date" id="d">
+        <label class="fl" for="kind">类型</label>
+        <select id="kind"><option>支出</option><option>收入</option></select>
+        <label class="fl" for="amount">金额</label>
+        <input type="number" id="amount" step="0.01" min="0" placeholder="可留空，只写备注">
+        <label class="fl" for="cat">分类</label>
+        <input type="text" id="cat" placeholder="吃饭 / 交通 / 日用">
+        <label class="fl" for="note">备注</label>
+        <input type="text" id="note" placeholder="买了什么">
+      </div>
+      <div class="bar">
+        <button type="submit" id="btn">记一笔</button>
+        <span class="hint" id="result"></span>
+      </div>
+    </form>
+  </div>
+
+  <div class="sec">
+    <h2>明细</h2>
+    <div class="panel" id="list"><div class="empty">读取中…</div></div>
+    <p class="hint" style="margin-top:10px">数据只存本地 data/money/，不上传、不进 Git。</p>
   </div>
 </div>
 
 <script>
+const el = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pad = n => String(n).padStart(2,"0");
 const today = () => { const t = new Date(); return `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`; };
-document.getElementById("d").value = today();
+el("d").value = today();
+
+const savedTheme = localStorage.getItem("wb-theme");
+if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
+el("theme").addEventListener("click", () => {
+  let now = document.documentElement.getAttribute("data-theme");
+  if (!now) now = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  const next = now === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  localStorage.setItem("wb-theme", next);
+});
 
 function showResult(ok, text) {
-  const box = document.getElementById("result");
-  box.className = "result " + (ok ? "ok" : "err");
+  const box = el("result");
+  box.className = "hint";
   box.textContent = text;
+  box.style.color = ok ? "var(--ok)" : "var(--err)";
 }
 
 async function jfetch(url, opt) {
@@ -93,41 +98,45 @@ async function load() {
   try {
     const status = await jfetch("/api/status");
     const mine = status.find(m => m.module === "money");
-    if (mine) document.getElementById("remind").textContent = mine.text || "";
-  } catch (e) { document.getElementById("remind").textContent = "读取提醒失败：" + e.message; }
+    if (mine) el("remind").textContent = (mine.time ? mine.time + " · " : "") + (mine.text || "");
+  } catch (e) { el("remind").textContent = "读取提醒失败：" + e.message; }
 
-  const box = document.getElementById("list");
+  const box = el("list");
   try {
     const data = await jfetch("/api/money/records");
-    document.getElementById("sum").innerHTML =
-      `<span>今天 ${data.today_count} 笔</span><span>累计支出 ${data.total_spend} 元</span><span>累计收入 ${data.total_income} 元</span>`;
-    if (!data.records.length) { box.innerHTML = '<div class="empty">还没有记录</div>'; return; }
+    el("m-count").innerHTML = data.today_count + '<small> 笔</small>';
+    el("m-spend").innerHTML = data.total_spend + '<small> 元</small>';
+    el("m-income").innerHTML = data.total_income + '<small> 元</small>';
+    if (!data.records.length) {
+      box.innerHTML = '<div class="empty">还没有记录。上面记一笔就会出现在这里</div>';
+      return;
+    }
     box.innerHTML = `<table><thead><tr><th>日期</th><th>类型</th><th>分类</th><th>备注</th><th style="text-align:right">金额</th></tr></thead><tbody>` +
-      data.records.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.kind)}</td><td>${esc(r.category || "-")}</td>
-        <td>${esc(r.note || "-")}</td><td class="num">${r.amount == null ? "-" : esc(r.amount)}</td></tr>`).join("") +
+      data.records.map(r => `<tr><td class="mono">${esc(r.date)}</td><td>${esc(r.kind)}</td><td>${esc(r.category || "-")}</td>
+        <td>${esc(r.note || "-")}</td><td class="num mono">${r.amount == null ? "-" : esc(r.amount)}</td></tr>`).join("") +
       `</tbody></table>`;
   } catch (e) { box.innerHTML = `<div class="empty">读取失败：${esc(e.message)}</div>`; }
 }
 
-document.getElementById("form").addEventListener("submit", async ev => {
+el("form").addEventListener("submit", async ev => {
   ev.preventDefault();
-  const btn = document.getElementById("btn");
+  const btn = el("btn");
   btn.disabled = true; btn.textContent = "提交中…";
   try {
     const res = await jfetch("/api/money/add", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        date: document.getElementById("d").value,
-        kind: document.getElementById("kind").value,
-        amount: document.getElementById("amount").value.trim(),
-        category: document.getElementById("cat").value.trim(),
-        note: document.getElementById("note").value.trim()
+        date: el("d").value,
+        kind: el("kind").value,
+        amount: el("amount").value.trim(),
+        category: el("cat").value.trim(),
+        note: el("note").value.trim()
       })
     });
     showResult(true, res.message || "已记一笔");
-    document.getElementById("amount").value = "";
-    document.getElementById("note").value = "";
-    document.getElementById("cat").value = "";
+    el("amount").value = "";
+    el("note").value = "";
+    el("cat").value = "";
   } catch (e) {
     showResult(false, "提交失败：" + e.message);
   } finally {

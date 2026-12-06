@@ -8,20 +8,12 @@
     "diary": "22:00",
     "csdn": "22:00"
   },
-  "standalone_reminders": [
-    {
-      "key": "money",
-      "title": "记账",
-      "time": "22:00",
-      "text": "该记账了。记录在您自己的记账软件里，这里只负责催"
-    }
-  ],
+  "standalone_reminders": [],
   "modules": {
     "money": {
-      "enabled": false,
+      "enabled": true,
       "title": "记账",
-      "desc": "只在 22:00 提醒记账；账目记在您自己的软件里，本模块不记也不查账单",
-      "hide_on_home": true
+      "desc": "22:00 提醒记账；想记可以记一笔，账目多数时候记在您自己的软件里"
     },
     "diary": {
       "enabled": true,

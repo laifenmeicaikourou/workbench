@@ -73,7 +73,8 @@ def add_record(cfg: dict, payload: dict) -> dict:
 def build_reminder(cfg: dict) -> dict:
     today = [r for r in _records() if r.get("date") == _today_key()]
     if not today:
-        return {"text": "今天还没记账——记一笔就关掉这个提醒", "href": "/modules/money/"}
+        # 账目多数记在用户自己的软件里，本地没有记录不代表没记账，只说该记了
+        return {"text": "该记账了。记录在您自己的记账软件里，这里只负责催", "href": "/modules/money/"}
     spend = 0.0
     for r in today:
         if r.get("kind") != "收入":
