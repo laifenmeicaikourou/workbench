@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>科技情报 · 个人工作台</title>
+<link rel="stylesheet" href="/assets/theme.css">
+<style>
+  .note{font-size:12px;color:var(--muted);line-height:1.7}
+  .note b{color:var(--ink);font-weight:600}
+  .item{padding:12px 0;border-top:1px solid var(--line)}
+  .item:first-child{border-top:0;padding-top:4px}
+  .line1{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .repo{font-family:var(--mono);font-size:14px;font-weight:600;color:var(--ink);text-decoration:none;word-break:break-all}
+  .repo:hover{color:var(--accent)}
+  .meta{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+  .meta .star{color:var(--ink)}
+  .zh{font-size:14px;line-height:1.7;margin:6px 0 0}
+  .en{font-size:12px;line-height:1.65;color:var(--muted);margin:5px 0 0;
+      font-family:-apple-system,"Segoe UI","Times New Roman",serif}
+  .en::before{content:"EN";font-family:var(--mono);font-size:10px;letter-spacing:.08em;
+      color:var(--muted);opacity:.7;margin-right:7px;border:1px solid var(--line);
+      border-radius:3px;padding:0 3px}
+  .newstitle{font-size:14px;line-height:1.6;margin:0;font-weight:500}
+  .newstitle a{color:var(--ink);text-decoration:none}
+  .newstitle a:hover{color:var(--accent)}
+  .src{font-family:var(--mono);font-size:11px;color:var(--muted);white-space:nowrap}
+  .cn-tag,.en-tag{font-family:var(--mono);font-size:10px;padding:0 4px;border-radius:3px;border:1px solid var(--line);color:var(--muted);margin-right:6px}
+  .toast{display:none;margin:0 0 14px;padding:9px 12px;border-radius:8px;font-size:13px;
+         background:var(--ok-surface);color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 25%,transparent)}
+  .toast.warn{background:var(--warn-surface);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 28%,transparent)}
+  .empty2{padding:18px 0;color:var(--muted);font-size:13px}
+  .cnt{font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:8px;font-weight:400}
+</style></head><body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <a class="back" href="/">← 工作台</a>
+      <h1>科技情报</h1>
+      <p class="sub" id="sub">GitHub 当日 / 本周热门项目 + AI 动态，中英文对照</p>
+    </div>
+    <div class="tools">
+      <button class="ghost" id="theme" type="button">深浅</button>
+      <button id="fetch" type="button">抓取最新</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <div class="sec">
+    <div class="note">
+      只在您点「抓取最新」时才联网，其余时候读本地缓存。<br>
+      <b>口径说明</b>：官方没有 Trending 接口，这里的「今日」= 最近 24 小时新建、星数最多的仓库（今天新建的太少会自动放宽到 3 天）；
+      「本周」= 最近 7 天新建。老项目今天突然爆火会漏掉——这点它做不到。<br>
+      <b>中文</b>来自免费翻译接口，每天额度有限，用完就只显示英文，第二天自动恢复，不会假装翻过。
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>今日热门 <span class="cnt" id="cnt-daily"></span></h2>
+    <div class="panel" id="daily"><div class="empty2">读取中…</div></div>
+  </div>
+
+  <div class="sec">
+    <h2>本周热门 <span class="cnt" id="cnt-weekly"></span></h2>
+    <div class="panel" id="weekly"><div class="empty2">读取中…</div></div>
+  </div>
+
+  <div class="sec">
+    <h2>AI 动态 <span class="cnt" id="cnt-news"></span></h2>
+    <div class="panel" id="news"><div class="empty2">读取中…</div></div>
+  </div>
+</div>
+<script>
+(function(){
+  var el = function(id){ return document.getElementById(id); };
+  var themeBtn = el("theme");
+  var saved = localStorage.getItem("wb-theme");
+  if (saved) document.documentElement.setAttribute("data-theme", saved);
+  themeBtn.addEventListener("click", function(){
+    var now = document.documentElement.getAttribute("data-theme");
+    if (!now) now = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    var next = now === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("wb-theme", next);
+  });
+
+  function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+  function num(n){ return (n || 0).toLocaleString(); }
+  function toast(text, warn){
+    var box = el("toast");
+    if (!text) { box.style.display = "none"; return; }
+    box.textContent = text;
+    box.className = "toast" + (warn ? " warn" : "");
+    box.style.display = "block";
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function(){ box.style.display = "none"; }, 12000);
+  }
+
+  function renderRepos(boxId, cntId, rows, note, emptyText){
+    var box = el(boxId);
+    el(cntId).textContent = rows && rows.length ? rows.length + " 个" + (note ? " · " + note : "") : "";
+    if (!rows || !rows.length) {
+      box.innerHTML = '<div class="empty2">' + emptyText + '</div>';
+      return;
+    }
+    box.innerHTML = '<div>' + rows.map(function(p, i){
+      var meta = [p.lang, "★" + num(p.stars), p.ago || (p.created || "")].filter(Boolean).join(" · ");
+      var zh = p.desc_zh ? esc(p.desc_zh)
+             : (p.desc ? '<span class="note">（中文额度用完了，暂时只有英文）</span>' : "（作者没写简介）");
+      var en = p.desc ? '<div class="en">' + esc(p.desc) + '</div>' : "";
+      return '<div class="item"><div class="line1">' +
+        '<a class="repo" href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.name) + '</a>' +
+        '<span class="meta">' + esc(meta) + '</span></div>' +
+        '<div class="zh">' + zh + '</div>' + en + '</div>';
+    }).join("") + "</div>";
+  }
+
+  function renderNews(rows){
+    var box = el("news");
+    el("cnt-news").textContent = rows && rows.length ? rows.length + " 条" : "";
+    if (!rows || !rows.length) {
+      box.innerHTML = '<div class="empty2">没抓到资讯，点「抓取最新」再试</div>';
+      return;
+    }
+    box.innerHTML = '<div>' + rows.map(function(n){
+      var tag = n.cn ? '<span class="cn-tag">中</span>' : '<span class="en-tag">EN</span>';
+      var title = n.cn ? esc(n.title)
+        : (n.title_zh ? esc(n.title_zh) + '<div class="en">' + esc(n.title) + '</div>' : esc(n.title));
+      var src = [n.time ? n.time.slice(5, 16) : "", n.source].filter(Boolean).join(" · ");
+      return '<div class="item"><div class="line1">' +
+        '<p class="newstitle">' + tag + '<a href="' + esc(n.url) + '" target="_blank" rel="noopener">' + title + '</a></p>' +
+        '<span class="src">' + esc(src) + (n.points ? " · " + n.points + " 分" : "") + '</span></div></div>';
+    }).join("") + "</div>";
+  }
+
+  function paint(d){
+    if (!d || d.empty) {
+      renderRepos("daily", "cnt-daily", [], "", d && d.message ? esc(d.message) : "点右上角「抓取最新」");
+      renderRepos("weekly", "cnt-weekly", [], "", "还没抓过");
+      renderNews([]);
+      el("sub").textContent = "点「抓取最新」联网抓一次";
+      return;
+    }
+    el("sub").textContent = "上次抓取：" + (d.fetched_at || "—") + "　·　只在您点按钮时联网";
+    renderRepos("daily", "cnt-daily", d.daily, d.daily_note, "今天没有达标的新项目");
+    renderRepos("weekly", "cnt-weekly", d.weekly, d.weekly_note, "这周没有达标的新项目");
+    renderNews(d.news);
+    if (d.translate_quota_out) {
+      toast("中文翻译的免费额度今天用完了，英文照常显示，明天自动恢复。", true);
+    } else if (d.errors && d.errors.length) {
+      toast(d.errors.join("；"), true);
+    }
+  }
+
+  function load(){
+    fetch("/api/tech/feed").then(function(r){ return r.json(); })
+      .then(paint).catch(function(){ toast("读缓存失败，稍后再试", true); });
+  }
+
+  var btn = el("fetch");
+  btn.addEventListener("click", function(){
+    btn.disabled = true;
+    var old = btn.textContent;
+    btn.textContent = "抓取中…";
+    toast("");
+    el("sub").textContent = "正在联网抓取并翻译，约 10 秒…";
+    fetch("/api/tech/refresh", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({})}).then(function(r){ return r.json(); }).then(function(d){
+      btn.disabled = false; btn.textContent = old;
+      paint(d);
+      if (d && d.message) toast(d.message, !!(d.errors && d.errors.length));
+    }).catch(function(){
+      btn.disabled = false; btn.textContent = old;
+      toast("抓取失败：网络或接口出错，稍后再点", true);
+    });
+  });
+
+  load();
+})();
+</script>
+</body></html>

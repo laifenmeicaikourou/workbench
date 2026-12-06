@@ -71,7 +71,9 @@ def status(cfg: dict) -> list[dict]:
     out = []
     for name, spec in enabled_modules(cfg).items():
         fn = spec.get("reminder")
-        item = fn(cfg) if callable(fn) else {"text": ""}
+        if not callable(fn):
+            continue          # 没有提醒的模块（如科技情报）不进提醒清单，别留一行空白
+        item = fn(cfg)
         item["module"] = name
         item["title"] = spec.get("title", name)
         item["time"] = (cfg.get("reminders") or {}).get(name) or spec.get("default_time") or ""
