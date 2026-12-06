@@ -20,6 +20,8 @@ from core import storage
 from core.config import module_cfg
 
 from . import backup
+from . import review as review_mod
+from . import stats as stats_mod
 from . import sync_openapi as oa
 from . import sync_tencent as td
 
@@ -291,12 +293,47 @@ def build_reminder(cfg: dict) -> dict:
             "href": mc.get("doc_url", "")}
 
 
+def stats_summary(cfg: dict, payload: dict) -> dict:
+    """首页「连续天数」那格：读缓存，不联网。"""
+    return stats_mod.summary(cfg)
+
+
+def refresh_stats(cfg: dict, payload: dict) -> dict:
+    """页面上点「刷新历史」：联网重读文档全文（约 16 秒），重建统计。"""
+    data = stats_mod.refresh(cfg, force=True)
+    st = stats_mod.streak(stats_mod.dates_of(data), date.today())
+    st.update(total_scanned=data.get("total_days") or 0, source=data.get("source"),
+              built_at=data.get("built_at"), error=data.get("error") or "")
+    st["message"] = (f"已重读文档：{st['total_scanned']} 天有记录"
+                     + (f"；读取出错：{st['error']}" if st.get("error") else ""))
+    return st
+
+
+def review_generate(cfg: dict, payload: dict) -> dict:
+    """生成一周回顾。payload: {date?, force?, write_doc?}"""
+    raw = (payload.get("date") or "").strip()
+    day = None
+    if raw:
+        try:
+            day = datetime.strptime(raw, "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("日期格式应为 YYYY-MM-DD")
+    return review_mod.generate(cfg, day, force=bool(payload.get("force")),
+                               write_doc=payload.get("write_doc") is not False)
+
+
+def review_list(cfg: dict, payload: dict) -> dict:
+    return {"reviews": review_mod.listing(), "pending": review_mod.due() or ""}
+
+
 MODULE = {
     "name": "diary",
     "title": "日记",
     "desc": "五段式日记，提交后按原档格式追加到腾讯文档末尾",
     "default_time": "21:00",
     "api": {"submit": handle_submit, "sync": handle_sync, "records": list_records,
-            "capability": capability, "backup": backup_status},
+            "capability": capability, "backup": backup_status,
+            "stats": stats_summary, "refresh-stats": refresh_stats,
+            "review": review_generate, "reviews": review_list},
     "reminder": build_reminder,
 }

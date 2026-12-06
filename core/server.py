@@ -37,9 +37,9 @@ INDEX_HTML = """<!DOCTYPE html>
 
   <div class="metrics" id="metrics">
     <div class="metric"><div class="lb">今天</div><div class="nm" id="m-today">—</div><div class="ft" id="m-today-ft"></div></div>
+    <div class="metric"><div class="lb">连续天数</div><div class="nm" id="m-streak">—</div><div class="ft" id="m-streak-ft"></div></div>
     <div class="metric"><div class="lb">待同步</div><div class="nm" id="m-pending">—</div><div class="ft">存本地没进文档</div></div>
-    <div class="metric"><div class="lb">文档规模</div><div class="nm" id="m-doc">—</div><div class="ft" id="m-doc-ft"></div></div>
-    <div class="metric"><div class="lb">备份</div><div class="nm" id="m-backup">—</div><div class="ft" id="m-backup-ft"></div></div>
+    <div class="metric"><div class="lb">文档 &amp; 备份</div><div class="nm" id="m-doc">—</div><div class="ft" id="m-doc-ft"></div></div>
   </div>
 
   <div class="sec">
@@ -53,7 +53,7 @@ INDEX_HTML = """<!DOCTYPE html>
   </div>
 
   <div class="sec">
-    <h2>备份</h2>
+    <h2>备份 &amp; 统计</h2>
     <div class="panel" id="backups"><div class="empty">读取中…</div></div>
   </div>
 </div>
@@ -85,8 +85,53 @@ INDEX_HTML = """<!DOCTYPE html>
 
   var get = function(u){ return fetch(u).then(function(r){ return r.json(); }).catch(function(){ return null; }); };
 
-  Promise.all([get("/api/status"), get("/api/diary/records"), get("/api/diary/backup")]).then(function(res){
-    var status = res[0], records = res[1], backup = res[2];
+  function renderBackups(bk, st){
+    var box = el("backups");
+    var rows = "";
+    if (bk && bk.recent && bk.recent.length) {
+      rows = bk.recent.map(function(f){
+        return '<div class="row"><span>' + f.name + '<span class="hint"> · ' + f.kind + '</span></span>' +
+          '<span class="r mono">' + f.time + ' · ' + f.kb + ' KB</span></div>';
+      }).join("") + '<div class="row"><span class="hint">自动备份各留 ' + bk.keep + ' 份，手打快照 ' +
+        bk.manual_count + ' 份不动</span><span class="r"></span></div>';
+    } else {
+      rows = '<div class="row"><span class="hint">还没自动备份过，下次写日记时会自动备一份</span><span class="r"></span></div>';
+    }
+    var scan = (st && st.total_scanned)
+      ? "历史统计：扫到 " + st.total_scanned + " 天有记录（" +
+        (st.source === "online" ? "现读线上" : "来自快照") +
+        (st.built_at ? " " + st.built_at.replace("T", " ").slice(5, 16) : "") + "）"
+      : "历史统计还没建立";
+    rows += '<div class="row"><span class="hint">' + scan + '</span><span class="r">' +
+      '<a href="#" id="btn-refresh-stats">重新统计</a> · <a href="#" id="btn-review">生成周回顾</a></span></div>';
+    box.innerHTML = '<div class="rows">' + rows + '</div>';
+
+    var rf = el("btn-refresh-stats");
+    if (rf) rf.addEventListener("click", function(e){
+      e.preventDefault();
+      box.querySelector(".rows .row:last-child .r").innerHTML = '<span class="hint">正在读文档，约 20 秒…</span>';
+      get("/api/diary/refresh-stats").then(function(r){
+        if (!r) { box.querySelector(".rows .row:last-child .r").textContent = "没读成，稍后再试"; return; }
+        renderBackups(bk, r);
+      });
+    });
+
+    var rv = el("btn-review");
+    if (rv) rv.addEventListener("click", function(e){
+      e.preventDefault();
+      rv.textContent = "正在生成…";
+      fetch("/api/diary/review", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({})}).then(function(x){ return x.json(); }).then(function(r){
+        rv.textContent = "生成周回顾";
+        alert((r && r.message) || (r && r.error) || "没生成出来");
+        if (r && r.ok) location.reload();
+      }).catch(function(){ rv.textContent = "生成周回顾"; alert("生成失败，看命令行日志"); });
+    });
+  }
+
+  Promise.all([get("/api/status"), get("/api/diary/records"), get("/api/diary/backup"),
+               get("/api/diary/stats")]).then(function(res){
+    var status = res[0], records = res[1], backup = res[2], st = res[3];
     var diary = (status || []).filter(function(m){ return m.module === "diary"; })[0];
 
     var pending = diary ? (diary.pending || 0) : 0;
@@ -96,40 +141,35 @@ INDEX_HTML = """<!DOCTYPE html>
       todayDone = records.records.some(function(r){ return r.date === key; });
     }
     setMetric("m-today", todayDone ? "已写" : "未写", "", todayDone ? "今天的五段已进文档" : "21:00 提醒，写完直接进文档", todayDone ? "good" : "warn");
+
+    if (st && typeof st.current === "number") {
+      var scls = st.today_done ? "good" : (st.current ? "" : "warn");
+      setMetric("m-streak", String(st.current), " 天", st.hint || "", scls);
+    } else {
+      setMetric("m-streak", "—", "", "统计还没建，下面点「重新统计」");
+    }
     setMetric("m-pending", String(pending), " 条", pending ? "点下面日记去同步" : "全部已进文档", pending ? "warn" : "");
 
     if (backup && backup.last && backup.last.paragraphs) {
       var words = backup.last.chars;
-      setMetric("m-doc", String(backup.last.paragraphs), " 段", "约 " + words.toLocaleString() + " 字");
+      var foot = "约 " + words.toLocaleString() + " 字 · 备份 " +
+        (backup.has_today ? "今日已备" : "待备") + (backup.last.time ? " " + backup.last.time : "");
+      setMetric("m-doc", String(backup.last.paragraphs), " 段", foot, backup.has_today ? "" : "warn");
     } else {
       setMetric("m-doc", "—", "", "还没备份过");
     }
-    if (backup) {
-      setMetric("m-backup", backup.has_today ? "今日已备" : "待备", "",
-        backup.last && backup.last.time ? "最近 " + backup.last.time + " · 留 " + backup.keep + " 份" : "留 " + backup.keep + " 份",
-        backup.has_today ? "good" : "warn");
-    }
 
     var box = el("remind");
-    if (!status || !status.length) { box.innerHTML = '<div class="empty">没有启用的模块</div>'; return; }
-    box.innerHTML = '<div class="rows">' + status.map(function(m){
-      var when = m.time ? '<span class="mono">' + m.time + '</span> ' : "";
-      return '<div class="row"><span>' + when + m.title + '：' + (m.text || "") + '</span><span class="r">' +
-        (m.href ? '<a href="' + m.href + '" target="_blank" rel="noopener">打开</a>' : "") + '</span></div>';
-    }).join("") + "</div>";
-  });
-
-  get("/api/diary/backup").then(function(bk){
-    var box = el("backups");
-    if (!bk || !bk.recent || !bk.recent.length) {
-      box.innerHTML = '<div class="empty">还没自动备份过，下次写日记时会自动备一份<a href="/modules/diary/">去写日记</a></div>';
-      return;
+    if (!status || !status.length) {
+      box.innerHTML = '<div class="empty">没有启用的模块</div>';
+    } else {
+      box.innerHTML = '<div class="rows">' + status.map(function(m){
+        var when = m.time ? '<span class="mono">' + m.time + '</span> ' : "";
+        return '<div class="row"><span>' + when + m.title + '：' + (m.text || "") + '</span><span class="r">' +
+          (m.href ? '<a href="' + m.href + '" target="_blank" rel="noopener">打开</a>' : "") + '</span></div>';
+      }).join("") + "</div>";
     }
-    box.innerHTML = '<div class="rows">' + bk.recent.map(function(f){
-      return '<div class="row"><span>' + f.name + '<span class="hint"> · ' + f.kind + '</span></span>' +
-        '<span class="r mono">' + f.time + ' · ' + f.kb + ' KB</span></div>';
-    }).join("") + '<div class="row"><span class="hint">自动备份各留 ' + bk.keep + ' 份，手打快照 ' +
-      bk.manual_count + ' 份不动</span><span class="r"></span></div></div>';
+    renderBackups(backup, st);
   });
 })();
 </script>

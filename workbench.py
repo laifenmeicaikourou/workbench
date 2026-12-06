@@ -13,6 +13,10 @@
     python workbench.py autosync         有积压就同步一次（管家进会话先跑）
     python workbench.py backup [-f]      备份日记：线上全文 + 本地副本（-f 强制重备）
     python workbench.py backup list      看现有备份清单
+    python workbench.py stats [--refresh] 连续天数、历史最长、每月写了几天
+    python workbench.py review           生成本周回顾并写进文档末尾
+    python workbench.py review --no-doc  只生成本地 Markdown，不碰文档
+    python workbench.py review list      看生成过的周回顾
 """
 from __future__ import annotations
 
@@ -34,7 +38,17 @@ def cmd_serve() -> int:
 
 
 def cmd_remind() -> int:
-    text = reminder.render_text(config.load())
+    cfg = config.load()
+    # 到点先把周回顾跑掉（周日 21:30 后；周一补跑上一周）。出错绝不拦提醒本身。
+    try:
+        from modules.diary import review as rv
+        res = rv.auto_run(cfg)
+        if res.get("ok") and not res.get("skipped"):
+            print(f"[周回顾] {res.get('message')}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[周回顾] 没跑成（{type(exc).__name__}: {exc}），不影响下面的提醒")
+
+    text = reminder.render_text(cfg)
     print(text)
     # 另外落一份最新提醒：定时任务弹窗关掉后还能回头看今天该做什么
     try:
@@ -138,6 +152,62 @@ def cmd_save_openapi(rest: list[str]) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_stats(refresh: bool = False) -> int:
+    """看连续天数与记录分布。--refresh 才联网重读文档（约 20 秒），否则吃快照。"""
+    from collections import Counter
+    from datetime import date
+
+    from modules.diary import stats as st_mod
+    cfg = config.load()
+    data = st_mod.refresh(cfg, force=True) if refresh else st_mod.load(cfg)
+    dates = st_mod.dates_of(data)
+    st = st_mod.streak(dates, date.today())
+
+    print(f"统计来源：{data.get('source')}（{data.get('src_name') or '—'}）  生成于 {data.get('built_at')}")
+    if data.get("error"):
+        print(f"读取告警：{data['error']}")
+    print(f"有记录的天数：{st['total_days']} 天")
+    print(f"当前连续    ：{st['current']} 天（今天{'已写' if st['today_done'] else '还没写'}）")
+    print(f"历史最长    ：{st['best']} 天")
+    if st["last_date"]:
+        print(f"上次记录    ：{st['last_date']}（{st['gap_days']} 天前）")
+    print("--- 每月写了几天 ---")
+    for month, n in sorted(Counter(d[:7] for d in dates).items()):
+        print(f"  {month}  {n:>2} 天")
+    return 0
+
+
+def cmd_review(rest: list[str]) -> int:
+    """生成周回顾。默认写进腾讯文档末尾；--no-doc 只存本地，--force 重做已生成的那周。"""
+    import re
+    from datetime import datetime
+
+    from modules.diary import review as rv
+    cfg = config.load()
+
+    if rest and rest[0] == "list":
+        rows = rv.listing()
+        if not rows:
+            print("还没有生成过周回顾")
+            return 0
+        for r in rows:
+            print(f"{r['week']}  {r['time']}  {r['name']}")
+        return 0
+
+    day = None
+    for arg in rest:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", arg):
+            day = datetime.strptime(arg, "%Y-%m-%d").date()
+    force = "-f" in rest or "--force" in rest
+    write_doc = "--no-doc" not in rest
+
+    res = rv.generate(cfg, day, force=force, write_doc=write_doc)
+    print(res.get("message"))
+    if res.get("md"):
+        print(f"本地文件：{res['md']}")
+    return 0 if res.get("ok") else 1
+
+
 def cmd_backup(rest: list[str]) -> int:
     """备份日记。不带参数=每天一次（已备过就跳过）；-f 强制；list 看清单。"""
     from modules.diary import backup as bk
@@ -175,6 +245,10 @@ def main(argv: list[str]) -> int:
         return cmd_autosync()
     if cmd == "backup":
         return cmd_backup(rest)
+    if cmd == "stats":
+        return cmd_stats("-f" in rest or "--refresh" in rest)
+    if cmd == "review":
+        return cmd_review(rest)
     print(__doc__)
     return 1
 
