@@ -13,7 +13,7 @@
   .repo{font-family:var(--mono);font-size:14px;font-weight:600;color:var(--ink);text-decoration:none;word-break:break-all}
   .repo:hover{color:var(--accent)}
   .meta{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
-  .meta .star{color:var(--ink)}
+  .meta .rise{color:var(--ok);font-weight:600}
   .zh{font-size:14px;line-height:1.7;margin:6px 0 0}
   .en{font-size:12px;line-height:1.65;color:var(--muted);margin:5px 0 0;
       font-family:-apple-system,"Segoe UI","Times New Roman",serif}
@@ -36,7 +36,7 @@
     <div>
       <a class="back" href="/">← 工作台</a>
       <h1>科技情报</h1>
-      <p class="sub" id="sub">GitHub 当日 / 本周热门项目 + AI 动态，中英文对照</p>
+      <p class="sub" id="sub">GitHub 日 / 周 / 月热门项目 + AI 动态，中英文对照</p>
     </div>
     <div class="tools">
       <button class="ghost" id="theme" type="button">深浅</button>
@@ -49,8 +49,10 @@
   <div class="sec">
     <div class="note">
       只在您点「抓取最新」时才联网，其余时候读本地缓存。<br>
-      <b>口径说明</b>：官方没有 Trending 接口，这里的「今日」= 最近 24 小时新建、星数最多的仓库（今天新建的太少会自动放宽到 3 天）；
-      「本周」= 最近 7 天新建。老项目今天突然爆火会漏掉——这点它做不到。<br>
+      <b>数据来自 GitHub 官方 Trending 页</b>（日 / 周 / 月三档），口径就是「这个周期里涨星最多」——
+      老项目今天突然爆火也看得见。<br>
+      <b>前提</b>：GitHub 没有开放 Trending 的 JSON 接口，只有这个网页，本机得靠本地代理才打得开。代理没开时退回 GitHub 搜索接口，
+      那时口径变成「最近几天新建的项目」，页面会在标题旁边标明「接口兜底」。<br>
       <b>中文</b>来自免费翻译接口，每天额度有限，用完就只显示英文，第二天自动恢复，不会假装翻过。
     </div>
   </div>
@@ -63,6 +65,11 @@
   <div class="sec">
     <h2>本周热门 <span class="cnt" id="cnt-weekly"></span></h2>
     <div class="panel" id="weekly"><div class="empty2">读取中…</div></div>
+  </div>
+
+  <div class="sec">
+    <h2>本月热门 <span class="cnt" id="cnt-monthly"></span></h2>
+    <div class="panel" id="monthly"><div class="empty2">读取中…</div></div>
   </div>
 
   <div class="sec">
@@ -97,21 +104,26 @@
     toast._t = setTimeout(function(){ box.style.display = "none"; }, 12000);
   }
 
-  function renderRepos(boxId, cntId, rows, note, emptyText){
+  function renderRepos(boxId, cntId, rows, note, emptyText, gainLabel){
     var box = el(boxId);
-    el(cntId).textContent = rows && rows.length ? rows.length + " 个" + (note ? " · " + note : "") : "";
+    el(cntId).textContent = rows && rows.length ? rows.length + " 个" + (note ? " · " + note : "") : (note || "");
     if (!rows || !rows.length) {
       box.innerHTML = '<div class="empty2">' + emptyText + '</div>';
       return;
     }
-    box.innerHTML = '<div>' + rows.map(function(p, i){
-      var meta = [p.lang, "★" + num(p.stars), p.ago || (p.created || "")].filter(Boolean).join(" · ");
+    box.innerHTML = '<div>' + rows.map(function(p){
+      var bits = [];
+      if (p.lang) bits.push(esc(p.lang));
+      if (p.gain) bits.push('<span class="rise">+' + num(p.gain) + '</span> ' + esc(gainLabel));
+      if (p.stars) bits.push("★" + num(p.stars));
+      if (p.forks) bits.push(num(p.forks) + " fork");
+      if (p.ago) bits.push(esc(p.ago));
       var zh = p.desc_zh ? esc(p.desc_zh)
              : (p.desc ? '<span class="note">（中文额度用完了，暂时只有英文）</span>' : "（作者没写简介）");
       var en = p.desc ? '<div class="en">' + esc(p.desc) + '</div>' : "";
       return '<div class="item"><div class="line1">' +
         '<a class="repo" href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.name) + '</a>' +
-        '<span class="meta">' + esc(meta) + '</span></div>' +
+        '<span class="meta">' + bits.join(" · ") + '</span></div>' +
         '<div class="zh">' + zh + '</div>' + en + '</div>';
     }).join("") + "</div>";
   }
@@ -138,13 +150,17 @@
     if (!d || d.empty) {
       renderRepos("daily", "cnt-daily", [], "", d && d.message ? esc(d.message) : "点右上角「抓取最新」");
       renderRepos("weekly", "cnt-weekly", [], "", "还没抓过");
+      renderRepos("monthly", "cnt-monthly", [], "", "还没抓过");
       renderNews([]);
       el("sub").textContent = "点「抓取最新」联网抓一次";
       return;
     }
-    el("sub").textContent = "上次抓取：" + (d.fetched_at || "—") + "　·　只在您点按钮时联网";
-    renderRepos("daily", "cnt-daily", d.daily, d.daily_note, "今天没有达标的新项目");
-    renderRepos("weekly", "cnt-weekly", d.weekly, d.weekly_note, "这周没有达标的新项目");
+    var how = d.source === "api" ? "接口兜底" : "官方 trending 榜";
+    var via = d.proxy ? "（代理 " + esc(d.proxy.replace(/^http:\/\/127\.0\.0\.1:/, ":")) + "）" : "";
+    el("sub").textContent = "上次抓取：" + (d.fetched_at || "—") + "　·　" + how + via;
+    renderRepos("daily", "cnt-daily", d.daily, d.daily_note, "今天没有达标的新项目", "今日");
+    renderRepos("weekly", "cnt-weekly", d.weekly, d.weekly_note, "这周没有达标的新项目", "本周");
+    renderRepos("monthly", "cnt-monthly", d.monthly, d.monthly_note, "这个月没有达标的新项目", "本月");
     renderNews(d.news);
     if (d.translate_quota_out) {
       toast("中文翻译的免费额度今天用完了，英文照常显示，明天自动恢复。", true);
@@ -164,7 +180,7 @@
     var old = btn.textContent;
     btn.textContent = "抓取中…";
     toast("");
-    el("sub").textContent = "正在联网抓取并翻译，约 10 秒…";
+    el("sub").textContent = "正在联网抓取并翻译，约 15 秒…";
     fetch("/api/tech/refresh", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({})}).then(function(r){ return r.json(); }).then(function(d){
       btn.disabled = false; btn.textContent = old;

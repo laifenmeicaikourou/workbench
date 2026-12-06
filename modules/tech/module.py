@@ -1,17 +1,27 @@
-"""科技情报：GitHub 当日 / 本周热门项目 + AI 动态，中英文对照。
+"""科技情报：GitHub 日 / 周 / 月热门项目 + AI 动态，中英文对照。
 
 只在用户点「抓取最新」时联网（POST /api/tech/refresh），结果落
 data/tech/cache.json；页面读缓存，不重复打接口。
 
-数据来源（2026-12-06 本机实测）：
-    GitHub Search API    当日 / 本周热门（官方没有 Trending 接口，且 github.com/trending 本机直连超时）
-    量子位 / 爱范儿 / 钛媒体 / 雷峰网 / InfoQ / IT之家   AI 动态（中文）
-    TechCrunch / The Verge / OpenAI News / Hacker News    AI 动态（英文）
+热门榜用官方网页 https://github.com/trending?since=daily|weekly|monthly：
+官方没有 Trending 的 JSON 接口，只能解析这个页面，但它给的正是「周期涨星数」，
+比按「新建时间 + 总星」猜要准得多 —— 老项目今天突然爆火也能看见。
+
+网络前提（2026-12-06 本机实测）：
+    github.com 主站直连不通（TLS 被阻断，21 秒超时），api.github.com 反而通。
+    所以要自动探本地代理：已知端口 → 常见端口 → 直连，探到哪个用哪个并记住。
+    代理全不通时回退到 GitHub Search API（老方案，口径是「最近 N 天新建」）。
+
+数据来源：
+    github.com/trending              日 / 周 / 月热门（首选）
+    GitHub Search API                兜底（trending 不通时）
+    量子位 / 爱范儿 / 钛媒体 / 雷峰网 / InfoQ / IT之家   AI 动态（中文，直连）
+    TechCrunch / The Verge / OpenAI News / Hacker News    AI 动态（英文，有代理就走代理）
     翻译 MyMemory 免费接口：匿名有每日额度，用尽时只显示英文，页面如实提示，不假装翻过
 
 已知边界（不臆测）：
-    「当日热门」= 过去 24 小时新建、星数最多的仓库；不是官方 Trending 的「24 小时涨星最快」。
-    老项目今天爆火会漏掉 —— 要靠每天存星数算增量才补得上，本版没做。
+    trending 页面是 HTML，GitHub 改版就得改正则 —— 这是爬网页的固有代价。
+    API 兜底方案只能给「最近 N 天新建」，漏掉老项目爆火，页面会如实标明走了兜底。
 """
 from __future__ import annotations
 
@@ -30,11 +40,19 @@ DATA = Path(__file__).resolve().parents[2] / "data" / "tech"
 CACHE = DATA / "cache.json"
 TRANS = DATA / "translate-cache.json"
 TRANS_STATE = DATA / "translate-state.json"
+PROXY_STATE = DATA / "proxy-state.json"
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+TRENDING = "https://github.com/trending?since={}"
 GITHUB_SEARCH = "https://api.github.com/search/repositories"
 MYMEMORY = "https://api.mymemory.translated.net/get"
+# 翻译接口明说「今天免费额度用完了」时才返回这个哨兵，别拿普通失败当额度用尽
+QUOTA_FLAG = "\x00quota"
+
+# 本机常见代理端口，按命中概率排；Clash Verge 默认混合端口 7897
+PROXIES = ("http://127.0.0.1:7897", "http://127.0.0.1:7890",
+           "http://127.0.0.1:10809", "http://127.0.0.1:1080")
 
 # 源：名称 / 地址 / 是否只留 AI 相关 / 是否中文
 SOURCES = [
@@ -54,7 +72,7 @@ AI_WORDS = ("ai", "人工智能", "大模型", "模型", "智能体", "agent", "
             "英伟达", "nvidia", "算力", "机器学习", "深度学习", "chatgpt", "gemini", "claude",
             "生成式", "多模态", "机器人", "推理", "芯片", "gpt", "训练", "开源模型", "agi")
 
-# 实测 24 小时窗口里混进来的空壳仓库特征：外挂、破解、纯 README 营销页
+# 实测混进榜里的空壳：外挂、破解、纯营销页
 JUNK_WORDS = ("executor", "crack", "keygen", "spoofer", "cheat", "hwid", "aimbot", "mod menu",
               "autofarm", "external menu", "fps booster", "roblox", "autocad", "microsoft project",
               "portable windows", "external overlay", "game script", "bypass", "activator",
@@ -66,17 +84,38 @@ JUNK_WORDS = ("executor", "crack", "keygen", "spoofer", "cheat", "hwid", "aimbot
 BLOCK = re.compile(r"<(item|entry)\b[^>]*>(.*?)</\1>", re.S | re.I)
 CJK = re.compile(r"[\u4e00-\u9fff]")
 
+# trending 页面结构（2026-12-06 实测：11/15/17 条，字段 0 缺失）
+BOX = re.compile(r'<article class="Box-row">(.*?)</article>', re.S)
+H2 = re.compile(r"<h2[^>]*>(.*?)</h2>", re.S)
+SLUG = re.compile(r'href="(/[^"/]+/[^"/?#]+)"')
+DESC = re.compile(r'<p class="col-9[^"]*"[^>]*>(.*?)</p>', re.S)
+GAIN = re.compile(r"([\d,]+)\s*stars?\s*(today|this week|this month)")
+LANG = re.compile(r'itemprop="programmingLanguage">([^<]+)<')
+TAG = re.compile(r"<[^>]+>")
+
 
 def _has_cjk(text: str) -> bool:
     """描述本来就是中文的（如国内项目），不用翻，直接当译文用。"""
     return bool(CJK.search(text or ""))
 
 
+def _num(s: str) -> int:
+    return int(re.sub(r"[^\d]", "", s)) if s and re.search(r"\d", s) else 0
+
+
 # ---------------------------------------------------------------- 网络小工具
-def _get(url: str, timeout: int = 15, headers: dict | None = None) -> bytes:
+def _opener(proxy: str | None):
+    """proxy=None 表示不走代理（直连）；否则走指定代理。"""
+    if proxy:
+        return urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _get(url: str, timeout: int = 15, headers: dict | None = None,
+         proxy: str | None = None) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(req, timeout=timeout) as resp:
+    with _opener(proxy).open(req, timeout=timeout) as resp:
         return resp.read()
 
 
@@ -127,28 +166,128 @@ def _has_ai(text: str) -> bool:
     return any(w in low for w in AI_WORDS)
 
 
+# ---------------------------------------------------------------- 代理探测
+def _known_proxy() -> str | None:
+    """上次探通的代理记在这里，省得每次刷新都重新探一遍。"""
+    if not PROXY_STATE.exists():
+        return None
+    try:
+        state = json.loads(PROXY_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return state.get("proxy") or None
+
+
+def _save_proxy(proxy: str | None) -> None:
+    DATA.mkdir(parents=True, exist_ok=True)
+    try:
+        PROXY_STATE.write_text(json.dumps(
+            {"proxy": proxy or "", "probed_at": datetime.now().strftime("%Y-%m-%d %H:%M")},
+            ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _candidates() -> list[str | None]:
+    """已知代理优先，其次常见端口，最后直连。"""
+    known = _known_proxy()
+    out: list[str | None] = [known] if known else []
+    out += [p for p in PROXIES if p != known]
+    out.append(None)
+    return out
+
+
+# ---------------------------------------------------------------- GitHub Trending
+def _parse_trending(page: str) -> list[dict]:
+    """解析 trending 页面。星数在 SVG 图标之后，得先取整个链接块再剥标签。"""
+    rows = []
+    for block in BOX.findall(page):
+        h2 = H2.search(block)
+        slug = SLUG.search(h2.group(1)) if h2 else None
+        name = slug.group(1).strip("/") if slug else ""
+        if not name or name.count("/") != 1:
+            continue
+        d = DESC.search(block)
+        desc = re.sub(r"\s+", " ", TAG.sub(" ", d.group(1))).strip() if d else ""
+        desc = html.unescape(desc)
+        gain = GAIN.search(block)
+        lang = LANG.search(block)
+
+        def linked(tail: str) -> int:
+            m = re.search(rf'<a[^>]+href="/{re.escape(name)}/{tail}"[^>]*>(.*?)</a>',
+                          block, re.S)
+            return _num(TAG.sub(" ", m.group(1))) if m else 0
+
+        rows.append({
+            "name": name,
+            "url": f"https://github.com/{name}",
+            "desc": desc[:200],
+            "lang": lang.group(1).strip() if lang else "",
+            "stars": linked("stargazers"),
+            "forks": linked("forks"),
+            "gain": _num(gain.group(1)) if gain else 0,
+            "gain_unit": gain.group(2) if gain else "",
+            "created": "",
+            "ago": "",
+        })
+    return rows
+
+
+def _trending_page(since: str, proxy: str | None, timeout: int = 25) -> list[dict]:
+    page = _get(TRENDING.format(since), timeout=timeout,
+                headers={"Accept": "text/html"}, proxy=proxy)
+    return _parse_trending(page.decode("utf-8", "ignore"))
+
+
+def _pick_proxy() -> tuple[list[dict], str | None]:
+    """探一个能打开 trending 的通道，顺带把日榜数据带回来（不白跑一趟）。"""
+    def probe(px: str | None):
+        try:
+            return _trending_page("daily", px), px
+        except Exception:  # noqa: BLE001
+            return [], px
+
+    cands = _candidates()
+    with ThreadPoolExecutor(max_workers=len(cands)) as pool:
+        for rows, px in pool.map(probe, cands):
+            if rows and len(rows) >= 3:
+                return rows, px
+    return [], None
+
+
+def _trending_all() -> tuple[dict, str | None, list[str]]:
+    """日 / 周 / 月三榜。返回 (三榜数据, 用的代理, 说明列表)。"""
+    errors: list[str] = []
+    daily, proxy = _pick_proxy()
+    if not daily:
+        errors.append("trending 页面打不开：代理没开、或者 GitHub 主站被拦了")
+        return {}, None, errors
+    _save_proxy(proxy)
+
+    out = {"daily": daily}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_week = pool.submit(_trending_page, "weekly", proxy)
+        f_month = pool.submit(_trending_page, "monthly", proxy)
+        for key, fut in (("weekly", f_week), ("monthly", f_month)):
+            try:
+                out[key] = fut.result()
+            except Exception as exc:  # noqa: BLE001
+                out[key] = []
+                errors.append(f"{key} 榜没抓成：{type(exc).__name__}")
+    return out, proxy, errors
+
+
 def _is_junk(repo: dict) -> bool:
     """实测教训：24 小时窗口里凑数的大多是空壳仓库。
 
-    特征：几十星、仓库只有几 KB、没 fork、没协议、描述是营销话术。
-    注意别砍过头：描述很短但星数很高的（如 openai/mcpfs 2183★「MCP Filesystem Tools」）是真项目。
+    走 trending 时榜单本身已按涨星筛过，只拦明显的外挂/破解/营销词；
+    描述为空但榜上有名的（如 andrewyng/openworker）是真项目，不砍。
     """
     desc = (repo.get("desc") or "").lower()
-    if any(w in desc for w in JUNK_WORDS):
-        return True
-    if repo["stars"] < 30:
-        return True
-    if repo["size"] < 100 and repo["forks"] == 0 and not repo.get("license"):
-        return True
-    if len(repo.get("desc") or "") < 15 and repo["stars"] < 500:
-        return True
-    # 关键词堆砌型描述：短、逗号一大堆（实测有「face recognition, sdk, detection, match…」这种）
-    if len(repo.get("desc") or "") < 140 and (repo.get("desc") or "").count(",") >= 4:
-        return True
-    return False
+    return any(w in desc for w in JUNK_WORDS)
 
 
-# ---------------------------------------------------------------- GitHub
+# ---------------------------------------------------------------- GitHub API（兜底）
 def _github(days: int, per_page: int = 20) -> list[dict]:
     since = (date.today() - timedelta(days=days)).isoformat()
     query = urllib.parse.quote(f"created:>{since} stars:>30", safe="")
@@ -168,23 +307,40 @@ def _github(days: int, per_page: int = 20) -> list[dict]:
             "lang": it.get("language") or "",
             "stars": int(it.get("stargazers_count") or 0),
             "forks": int(it.get("forks_count") or 0),
-            "size": int(it.get("size") or 0),          # KB
-            "license": ((it.get("license") or {}) or {}).get("spdx_id") or "",
+            "gain": 0,
+            "gain_unit": "",
             "created": (it.get("created_at") or "")[:10],
-            "topic": ", ".join((it.get("topics") or [])[:3]),
         })
     return out
 
 
-def _github_best(windows: tuple[int, ...], want: int = 10) -> tuple[list[dict], int, str]:
-    """按窗口从小到大试，够数就停。返回 (项目, 实际窗口天数, 说明)。
+def _api_junk(repo: dict) -> bool:
+    """兜底方案用的严筛：没有 trending 的涨星背书，按空壳特征砍。
 
-    查询次数要省：GitHub 未登录时每秒查询密度一高就 403，所以窗口只给两档，
-    且够数立刻停，不为了凑满 10 条把额度用光。
+    实测：光查描述不够 —— `GTA-Vl-Port-PC/.github`（713★，描述不提 GTA）、
+    `gamingwithhomie/larp` 这类能混进「新建 + 星数」排序里，所以名字也一起查，
+    以 `.github` 结尾的是组织配置仓库，不是项目。
     """
+    name = (repo.get("name") or "").lower()
+    blob = f"{name} {repo.get('desc') or ''}".lower()
+    if any(w in blob for w in JUNK_WORDS):
+        return True
+    if name.endswith(".github") or name.endswith("/.github"):
+        return True
+    if repo["stars"] < 30:
+        return True
+    if len(repo.get("desc") or "") < 15 and repo["stars"] < 500:
+        return True
+    if len(repo.get("desc") or "") < 140 and (repo.get("desc") or "").count(",") >= 4:
+        return True
+    return False
+
+
+def _github_best(windows: tuple[int, ...], want: int = 10) -> tuple[list[dict], int, str]:
+    """按窗口从小到大试，够数就停。查询次数要省，未登录时打太密会 403。"""
     last: list[dict] = []
     for days in windows:
-        rows = [p for p in _github(days) if not _is_junk(p)]
+        rows = [p for p in _github(days) if not _api_junk(p)]
         last = rows or last
         if len(rows) >= want:
             note = "" if days == windows[0] else f"今天新建的太少，已放宽到最近 {days} 天"
@@ -194,10 +350,10 @@ def _github_best(windows: tuple[int, ...], want: int = 10) -> tuple[list[dict], 
 
 
 # ---------------------------------------------------------------- 资讯
-def _one_feed(src: tuple) -> list[dict]:
+def _one_feed(src: tuple, proxy: str | None = None) -> list[dict]:
     name, url, ai_only, cn = src
     try:
-        raw = _get(url, timeout=18)
+        raw = _get(url, timeout=18, proxy=None if cn else proxy)
     except (urllib.error.URLError, TimeoutError, OSError):
         return []
     xml = raw.decode("utf-8", "ignore")
@@ -220,9 +376,9 @@ def _one_feed(src: tuple) -> list[dict]:
     return items
 
 
-def _hackernews() -> list[dict]:
+def _hackernews(proxy: str | None = None) -> list[dict]:
     try:
-        data = json.loads(_get(HN, timeout=15))
+        data = json.loads(_get(HN, timeout=15, proxy=proxy))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return []
     out = []
@@ -242,14 +398,12 @@ def _hackernews() -> list[dict]:
     return out
 
 
-def _news(limit: int = 14) -> list[dict]:
-    jobs = [(src, ) for src in SOURCES]
+def _news(limit: int = 14, proxy: str | None = None) -> list[dict]:
     rows: list[dict] = []
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for got in pool.map(lambda j: _one_feed(j[0]), jobs):
+        for got in pool.map(lambda s: _one_feed(s, proxy), SOURCES):
             rows.extend(got)
-    rows.extend(_hackernews())
-    # 去重（同标题只留一条）
+    rows.extend(_hackernews(proxy))
     seen, uniq = set(), []
     for r in rows:
         key = r["title"].lower()
@@ -290,25 +444,40 @@ def _save_trans(cache: dict) -> None:
 
 
 def _translate_one(text: str) -> str:
+    """返回译文；翻不出来返回空串；接口明说当天额度用尽时返回 QUOTA_FLAG。
+
+    两个实测坑：
+    1. de 参数必须是合法邮箱格式（de=workbench@local 会被 403 INVALID EMAIL PROVIDED 直接拒掉）。
+    2. 翻译必须直连，不能走代理：MyMemory 匿名额度按出口 IP 算，代理节点早被别人用爆，
+       实测同一个请求直连 200、走代理 429。所以这里固定 proxy=None。
+    """
     text = (text or "").strip()
     if not text:
         return ""
     brief = text[:420]
-    url = f"{MYMEMORY}?q={urllib.parse.quote(brief)}&langpair=en%7Czh-CN&de=workbench@local"
+    url = (f"{MYMEMORY}?q={urllib.parse.quote(brief)}&langpair=en%7Czh-CN"
+           f"&de=workbench%40example.com")
     try:
-        data = json.loads(_get(url, timeout=20))
+        data = json.loads(_get(url, timeout=20, proxy=None))
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return ""
     if data.get("responseStatus") not in (200, "200"):
-        return ""
+        blob = json.dumps(data).upper()
+        return QUOTA_FLAG if ("QUOTA" in blob or "FREE TRANSLATION" in blob) else ""
     out = ((data.get("responseData") or {}).get("translatedText") or "").strip()
+    if out and ("QUOTA" in out.upper() or "USED ALL AVAILABLE" in out.upper()):
+        return QUOTA_FLAG
     if not out or "MYMEMORY WARNING" in out.upper() or out.upper() == brief.upper():
         return ""
     return html.unescape(out)
 
 
 def _translate_many(texts: list[str], cap: int = 24) -> tuple[dict, bool]:
-    """返回 (翻译表, 是否额度用尽)。已翻过的直接用缓存；每天额度一次耗尽就不再空打请求。"""
+    """返回 (翻译表, 是否额度用尽)。已翻过的直接用缓存；每天额度一次耗尽就不再空打请求。
+
+    只在接口明确说「额度用尽」时才标 quota：以前拿「一半以上翻不出来」判定，
+    结果邮箱参数写错导致全部 403，页面长期误报「额度用完」，其实一句没翻过。
+    """
     cache = _load_trans()
     if _quota_spent_today():
         return cache, True
@@ -317,13 +486,11 @@ def _translate_many(texts: list[str], cap: int = 24) -> tuple[dict, bool]:
     if todo:
         with ThreadPoolExecutor(max_workers=6) as pool:
             results = list(pool.map(_translate_one, todo))
-        blanks = 0
         for src, zh in zip(todo, results):
-            if zh:
+            if zh == QUOTA_FLAG:
+                quota_out = True
+            elif zh:
                 cache[src] = zh
-            else:
-                blanks += 1
-        quota_out = blanks >= max(3, len(todo) // 2)
         _save_trans(cache)
         if quota_out:
             _mark_quota_out()
@@ -360,12 +527,32 @@ def _ago(day: str) -> str:
     return "今天" if n <= 0 else (f"{n} 天前" if n < 30 else f"{n // 30} 个月前")
 
 
-def load(cfg: dict | None = None, payload: dict | None = None) -> dict:
-    """读缓存，供页面展示。没有缓存时给空壳，不联网。
+def _fill_from_cache(data: dict) -> dict:
+    """中文译文以 translate-cache 为准实时补齐：翻译是后补的（今天额度用完、
+    明天恢复），缓存里存的空译文不该挡住已经翻好的条目。"""
+    trans = _load_trans()
+    missing = 0
+    for key in ("daily", "weekly", "monthly"):
+        for p in data.get(key) or []:
+            desc = p.get("desc") or ""
+            if not p.get("desc_zh"):
+                p["desc_zh"] = desc if _has_cjk(desc) else trans.get(desc, "")
+            if p.get("created"):
+                p["ago"] = p.get("ago") or _ago(p["created"])
+            if desc and not p["desc_zh"] and not _has_cjk(desc):
+                missing += 1
+    for n in data.get("news") or []:
+        if not n.get("cn") and not n.get("title_zh"):
+            n["title_zh"] = trans.get(n.get("title") or "", "")
+        if not n.get("cn") and not n.get("title_zh"):
+            missing += 1
+    if data.get("translate_quota_out") and not missing:
+        data["translate_quota_out"] = False
+    return data
 
-    中文译文以 translate-cache 为准实时补齐：翻译是后补的（今天额度用完、
-    明天恢复），缓存里存的空译文不该挡住已经翻好的条目。
-    """
+
+def load(cfg: dict | None = None, payload: dict | None = None) -> dict:
+    """读缓存，供页面展示。没有缓存时给空壳，不联网。"""
     data: dict = {}
     if CACHE.exists():
         try:
@@ -373,32 +560,17 @@ def load(cfg: dict | None = None, payload: dict | None = None) -> dict:
         except (OSError, ValueError):
             data = {}
     if not data:
-        return {"ok": True, "empty": True, "fetched_at": "", "daily": [], "weekly": [], "news": [],
+        return {"ok": True, "empty": True, "fetched_at": "", "daily": [], "weekly": [],
+                "monthly": [], "news": [],
                 "message": "还没抓过。点上面的「抓取最新」才会联网。"}
-    trans = _load_trans()
-    missing = 0
-    for p in (data.get("daily") or []) + (data.get("weekly") or []):
-        desc = p.get("desc") or ""
-        if not p.get("desc_zh"):
-            p["desc_zh"] = desc if _has_cjk(desc) else trans.get(desc, "")
-        p["ago"] = p.get("ago") or _ago(p.get("created") or "")
-        if desc and not p["desc_zh"] and not _has_cjk(desc):
-            missing += 1
-    for n in data.get("news") or []:
-        if not n.get("cn") and not n.get("title_zh"):
-            n["title_zh"] = trans.get(n.get("title") or "", "")
-        if not n.get("cn") and not n.get("title_zh"):
-            missing += 1
-    # 有译文就不该再喊「额度用完」——抓取当时没翻成，后来补上的也算数
-    if data.get("translate_quota_out") and not missing:
-        data["translate_quota_out"] = False
+    data = _fill_from_cache(data)
     data["ok"] = True
     data["empty"] = False
     return data
 
 
 def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
-    """联网抓一遍：GitHub 日榜 / 周榜 + AI 动态，翻译后写缓存。"""
+    """联网抓一遍：trending 日/周/月榜 + AI 动态，翻译后写缓存。"""
     # 连点保护：刚抓过 90 秒内不再打 GitHub，免得触发限流
     if CACHE.exists():
         try:
@@ -414,24 +586,49 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
     errors: list[str] = []
     daily: list[dict] = []
     weekly: list[dict] = []
-    d_note = w_note = ""
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        f_daily = pool.submit(_github_best, (1, 3), 10)
-        f_weekly = pool.submit(_github_best, (7, 14), 10)
-        f_news = pool.submit(_news, 14)
-        try:
-            daily, _, d_note = f_daily.result()
-        except Exception as exc:  # noqa: BLE001
-            errors.append(str(exc) if isinstance(exc, RuntimeError) else f"GitHub 日榜没抓成：{type(exc).__name__}")
-        try:
-            weekly, _, w_note = f_weekly.result()
-        except Exception as exc:  # noqa: BLE001
-            errors.append(str(exc) if isinstance(exc, RuntimeError) else f"GitHub 周榜没抓成：{type(exc).__name__}")
-        try:
-            news = f_news.result()
-        except Exception as exc:  # noqa: BLE001
-            news = []
-            errors.append(f"资讯没抓成：{type(exc).__name__}")
+    monthly: list[dict] = []
+    d_note = w_note = m_note = ""
+    source = "trending"
+    proxy: str | None = None
+
+    # 首选 trending 页面（口径最准：直接是周期涨星）
+    try:
+        boards, proxy, errs = _trending_all()
+        errors += errs
+        daily = boards.get("daily") or []
+        weekly = boards.get("weekly") or []
+        monthly = boards.get("monthly") or []
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"trending 抓取异常：{type(exc).__name__}")
+
+    # 兜底：trending 拿不到就走 GitHub Search（口径退化成「最近 N 天新建」）
+    if not daily and not weekly:
+        source = "api"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_daily = pool.submit(_github_best, (1, 3), 10)
+            f_weekly = pool.submit(_github_best, (7, 14), 10)
+            try:
+                daily, _, d_note = f_daily.result()
+            except Exception as exc:  # noqa: BLE001
+                errors.append(str(exc) if isinstance(exc, RuntimeError)
+                              else f"GitHub 日榜没抓成：{type(exc).__name__}")
+            try:
+                weekly, _, w_note = f_weekly.result()
+            except Exception as exc:  # noqa: BLE001
+                errors.append(str(exc) if isinstance(exc, RuntimeError)
+                              else f"GitHub 周榜没抓成：{type(exc).__name__}")
+        m_note = "本月榜只在 trending 页面有，这次没抓到"
+
+    # 只拦外挂破解类；trending 榜单本身已按涨星筛过
+    daily = [p for p in daily if not _is_junk(p)][:10]
+    weekly = [p for p in weekly if not _is_junk(p)][:10]
+    monthly = [p for p in monthly if not _is_junk(p)][:10]
+
+    try:
+        news = _news(14, proxy)
+    except Exception as exc:  # noqa: BLE001
+        news = []
+        errors.append(f"资讯没抓成：{type(exc).__name__}")
     if not news:
         errors.append("资讯源一个都没返回")
 
@@ -443,50 +640,54 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
         except (OSError, ValueError):
             old = {}
     if not daily and (old.get("daily") or []):
-        daily = old["daily"]
-        d_note = "GitHub 刚被限流，这一块沿用上次抓到的结果"
+        daily, d_note = old["daily"], "这次没抓到，沿用上次结果"
     if not weekly and (old.get("weekly") or []):
-        weekly = old["weekly"]
-        w_note = "GitHub 刚被限流，这一块沿用上次抓到的结果"
+        weekly, w_note = old["weekly"], "这次没抓到，沿用上次结果"
+    if not monthly and (old.get("monthly") or []):
+        monthly, m_note = old["monthly"], "这次没抓到，沿用上次结果"
     if not news and (old.get("news") or []):
         news = old["news"]
 
-    # 需要翻译的：日榜描述 > 周榜描述 > 英文资讯标题
-    need = [p.get("desc") for p in daily if p.get("desc")]
-    need += [p.get("desc") for p in weekly if p.get("desc")]
+    # 需要翻译的：三榜描述 > 英文资讯标题
+    need = [p.get("desc") for p in daily + weekly + monthly if p.get("desc")]
     need += [n["title"] for n in news if not n.get("cn")]
     trans, quota_out = _translate_many([t for t in need if t])
 
-    for p in daily + weekly:
+    for p in daily + weekly + monthly:
         desc = p.get("desc") or ""
         p["desc_zh"] = desc if _has_cjk(desc) else trans.get(desc, "")
-        p["ago"] = _ago(p.get("created") or "")
     for n in news:
         n["title_zh"] = "" if n.get("cn") else trans.get(n["title"], "")
 
-    # 还有条目没译文才算「额度用完」，描述本身是中文的不算
-    missing = len([p for p in daily + weekly
-                   if (p.get("desc") or "") and not p["desc_zh"] and not _has_cjk(p.get("desc") or "")])
+    missing = len([p for p in daily + weekly + monthly
+                   if (p.get("desc") or "") and not p["desc_zh"]
+                   and not _has_cjk(p.get("desc") or "")])
     missing += len([n for n in news if not n.get("cn") and not n.get("title_zh")])
     quota_out = quota_out and missing > 0
 
     payload_out = {
         "fetched_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "source": source,
+        "proxy": proxy or "",
         "daily": daily,
         "weekly": weekly,
+        "monthly": monthly,
         "news": news,
         "daily_note": d_note,
         "weekly_note": w_note,
+        "monthly_note": m_note,
         "errors": errors,
         "translate_quota_out": quota_out,
         "sources": [s[0] for s in SOURCES] + ["Hacker News"],
     }
     DATA.mkdir(parents=True, exist_ok=True)
-    if daily or weekly or news:
+    if daily or weekly or monthly or news:
         CACHE.write_text(json.dumps(payload_out, ensure_ascii=False, indent=1), encoding="utf-8")
     payload_out["ok"] = True
+    how = "官方 trending 榜" if source == "trending" else "GitHub 接口兜底（口径是最近新建）"
     payload_out["message"] = (
-        f"抓好了：日榜 {len(daily)} · 周榜 {len(weekly)} · 资讯 {len(news)}"
+        f"抓好了：日 {len(daily)} · 周 {len(weekly)} · 月 {len(monthly)} · 资讯 {len(news)}"
+        f"（{how}）"
         + ("；中文翻译额度今天用完了，先看英文，明天自动恢复" if quota_out else "")
         + (f"；{errors[0]}" if errors else "")
     )
@@ -496,7 +697,7 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
 MODULE = {
     "name": "tech",
     "title": "科技情报",
-    "desc": "GitHub 当日与本周热门项目 + AI 动态，中英文对照；点开才联网",
+    "desc": "GitHub 日 / 周 / 月热门项目 + AI 动态，中英文对照；点开才联网",
     "default_time": "手动",
     "api": {"feed": load, "refresh": refresh},
 }

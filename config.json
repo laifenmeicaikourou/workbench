@@ -55,7 +55,7 @@
     "tech": {
       "enabled": true,
       "title": "科技情报",
-      "desc": "GitHub 当日与本周热门 + AI 动态，中英文对照；点开才联网，不占别的提醒"
+      "desc": "GitHub 日 / 周 / 月热门项目 + AI 动态，中英文对照；点开才联网，不占别的提醒"
     },
     "csdn": {
       "enabled": false,
