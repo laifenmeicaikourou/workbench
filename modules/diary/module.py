@@ -69,12 +69,20 @@ def build_blocks(cfg: dict, date_line: str, items: dict, reflections: dict) -> l
 
     for spec in layout["items"]:
         name = spec["name"] if isinstance(spec, dict) else str(spec)
-        prefix = "\t" if isinstance(spec, dict) and spec.get("indent") else ""
+        indented = isinstance(spec, dict) and bool(spec.get("indent"))
         content = (items.get(name) or "").strip()
-        # 冒号后用空格，不用制表符：制表符的落点由文档制表位决定，会把值推远，
-        # 与手写的老记录（"工作： 内容"）对不上——2026-12-06 用户反馈"没对齐"。
-        blocks.append({"text": f"{prefix}{name}： {content}" if content else f"{prefix}{name}：",
-                       "level": "0", "fmt": LABEL_FMT})
+        body = f" {content}" if content else ""
+        # 缩进宽度 = 两个全角空格（约 2 个字）。缩进行的值天然比不缩进行靠右这么多，
+        # 所以不缩进的行要在冒号后补等宽空白，四行的值才落在同一条竖线上。
+        # 2026-12-06 实测截图：值相差 28px，恰好等于缩进宽度。
+        indent = "\u3000\u3000"
+        if not content:
+            text = (indent if indented else "") + f"{name}："
+        elif indented:
+            text = indent + f"{name}：{body}"
+        else:
+            text = f"{name}：{indent}{body}"
+        blocks.append({"text": text, "level": "0", "fmt": LABEL_FMT})
 
     blocks.append({"text": BLANK, "level": "0"})  # 条目与情绪感受之间的空行
 
