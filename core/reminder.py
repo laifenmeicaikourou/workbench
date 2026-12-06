@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from . import done as done_store
 from . import storage
 from .registry import enabled_modules
 
@@ -52,17 +53,21 @@ def standalone(cfg: dict, skip: set[str] | None = None) -> list[dict]:
 
 def render_text(cfg: dict) -> str:
     now = datetime.now()
+    got = done_store.done_keys()
     lines = [f"工作台提醒 {now:%Y-%m-%d %H:%M}"]
     for item in collect(cfg):
         when = f"[{item['time']}] " if item.get("time") else ""
-        lines.append(f"- {when}{item['title']}：{item['text']}")
+        mark = "✓ " if str(item.get("module")) in got else ""
+        tail = "（已勾完成）" if mark else ""
+        lines.append(f"- {mark}{when}{item['title']}：{item['text']}{tail}")
         if item.get("href"):
             lines.append(f"  {item['href']}")
     return "\n".join(lines)
 
 
 def status(cfg: dict) -> list[dict]:
-    """给网页用的提醒快照，含待处理计数。"""
+    """给网页用的提醒快照，含待处理计数与今日是否已勾。"""
+    got = done_store.load()
     out = []
     for name, spec in enabled_modules(cfg).items():
         fn = spec.get("reminder")
@@ -75,4 +80,8 @@ def status(cfg: dict) -> list[dict]:
     for item in standalone(cfg, {str(i.get("module")) for i in out}):
         item["pending"] = 0
         out.append(item)
+    for item in out:
+        item["key"] = str(item.get("module") or item.get("title") or "")
+        item["done"] = item["key"] in got
+        item["done_at"] = got.get(item["key"], "")
     return out

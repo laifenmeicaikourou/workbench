@@ -14,6 +14,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
+from . import done as done_store
 from . import reminder
 from .config import ROOT
 from .registry import enabled_modules
@@ -48,7 +49,7 @@ INDEX_HTML = """<!DOCTYPE html>
   </div>
 
   <div class="sec">
-    <h2>今日提醒</h2>
+    <h2>今日提醒 <span class="hint" id="remind-count"></span></h2>
     <div class="panel" id="remind"><div class="empty">读取中…</div></div>
   </div>
 
@@ -129,6 +130,45 @@ INDEX_HTML = """<!DOCTYPE html>
     });
   }
 
+  function remindCount(list){
+    var box = el("remind-count");
+    if (!box) return;
+    var n = list.filter(function(m){ return m.done; }).length;
+    box.textContent = list.length ? n + "/" + list.length + " 已完成" : "";
+  }
+
+  function renderRemind(list){
+    var box = el("remind");
+    if (!list || !list.length) {
+      box.innerHTML = '<div class="empty">今天没有提醒项</div>';
+      remindCount([]);
+      return;
+    }
+    box.innerHTML = '<div class="rows">' + list.map(function(m){
+      var when = m.time ? '<span class="mono">' + m.time + '</span> ' : "";
+      var at = m.done && m.done_at ? '<span class="hint"> 勾于 ' + m.done_at.slice(0, 5) + '</span>' : "";
+      var href = m.href ? '<a href="' + m.href + '" target="_blank" rel="noopener">打开</a>' : "";
+      return '<div class="row rem' + (m.done ? " done" : "") + '">' +
+        '<label class="chk"><input type="checkbox" data-key="' + m.key + '"' + (m.done ? " checked" : "") + '>' +
+        '<span class="tx">' + when + m.title + '：' + (m.text || "") + at + '</span></label>' +
+        '<span class="r">' + href + '</span></div>';
+    }).join("") + "</div>";
+    remindCount(list);
+
+    Array.prototype.forEach.call(box.querySelectorAll("input[type=checkbox]"), function(cb){
+      cb.addEventListener("change", function(){
+        var key = cb.getAttribute("data-key");
+        cb.disabled = true;
+        fetch("/api/reminder/toggle", {method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({key: key, done: cb.checked})}).then(function(r){ return r.json(); })
+          .then(function(r){
+            if (!r || !r.ok) { cb.checked = !cb.checked; cb.disabled = false; return; }
+            get("/api/status").then(renderRemind);
+          }).catch(function(){ cb.checked = !cb.checked; cb.disabled = false; });
+      });
+    });
+  }
+
   Promise.all([get("/api/status"), get("/api/diary/records"), get("/api/diary/backup"),
                get("/api/diary/stats")]).then(function(res){
     var status = res[0], records = res[1], backup = res[2], st = res[3];
@@ -160,16 +200,7 @@ INDEX_HTML = """<!DOCTYPE html>
       setMetric("m-doc", "—", "", "还没备份过");
     }
 
-    var box = el("remind");
-    if (!status || !status.length) {
-      box.innerHTML = '<div class="empty">没有启用的模块</div>';
-    } else {
-      box.innerHTML = '<div class="rows">' + status.map(function(m){
-        var when = m.time ? '<span class="mono">' + m.time + '</span> ' : "";
-        return '<div class="row"><span>' + when + m.title + '：' + (m.text || "") + '</span><span class="r">' +
-          (m.href ? '<a href="' + m.href + '" target="_blank" rel="noopener">打开</a>' : "") + '</span></div>';
-      }).join("") + "</div>";
-    }
+    renderRemind(status);
     renderBackups(backup, st);
   });
 })();
@@ -255,6 +286,16 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code: int = 200):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
+    def _read_json(self):
+        """读 POST 的 JSON 体，非法就返回 None。"""
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            data = json.loads(raw.decode("utf-8") or "{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        return data if isinstance(data, dict) else None
+
     # ---------- GET ----------
     def do_GET(self):
         path = urlparse(self.path).path.rstrip("/") or "/"
@@ -305,6 +346,29 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in path.split("/") if p]
         if len(parts) != 3 or parts[0] != "api":
             return self._json({"ok": False, "error": "bad route"}, 404)
+
+        # /api/reminder/toggle —— 今日提醒勾选，不属于任何模块，单独处理
+        if parts[1] == "reminder" and parts[2] == "toggle":
+            payload = self._read_json()
+            if payload is None:
+                return self._json({"ok": False, "error": "请求体不是合法 JSON"}, 400)
+            key = str(payload.get("key") or "").strip()
+            if not key:
+                return self._json({"ok": False, "error": "缺少提醒项名称"}, 400)
+            if "done" in payload:
+                state = bool(payload.get("done"))
+                try:
+                    items = done_store.set_done(key, state)
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+            else:
+                state = done_store.toggle(key)
+                items = done_store.load()
+            keys = [str(i.get("key")) for i in reminder.status(self.cfg)]
+            return self._json({"ok": True, "key": key, "done": state,
+                               "done_at": items.get(key, ""),
+                               "summary": done_store.summary(keys)})
+
         _, name, action = parts
         spec = enabled_modules(self.cfg).get(name)
         if not spec:

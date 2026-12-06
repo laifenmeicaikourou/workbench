@@ -8,7 +8,15 @@
     "diary": "22:00",
     "csdn": "22:00"
   },
-  "standalone_reminders": [],
+  "standalone_reminders": [
+    {
+      "key": "csdn",
+      "title": "CSDN 文章",
+      "time": "22:00",
+      "text": "该看草稿箱了——有稿就发出去，没稿就写一篇",
+      "href": "https://mp.csdn.net/mp_blog/manage/article"
+    }
+  ],
   "modules": {
     "money": {
       "enabled": true,
