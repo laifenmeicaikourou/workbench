@@ -71,7 +71,7 @@ MODULE = {
     "name": "csdn",
     "title": "CSDN 文章",
     "desc": "提醒发布草稿箱文章；无发布接口，只做登记与提醒",
-    "default_time": "09:00",
+    "default_time": "22:00",
     "api": {"records": list_records, "add": add_record, "mark": mark_status},
     "reminder": build_reminder,
 }
