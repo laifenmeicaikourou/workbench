@@ -11,14 +11,18 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 SKILL_HINT = "tencentdocs"
+DEBUG_LOG = Path(__file__).resolve().parents[2] / "data" / "sync-debug.log"
 
 # 英文/机器错误 → 人能看懂的一句话。原始信息附在括号里，便于排查但不影响阅读。
 MSG_NO_TOKEN = ("当前网页服务拿不到腾讯文档登录票据（说明它不是在工作台会话里启动的）。"
                 "记录已安全存在本地，等管家同步即可")
 MSG_NO_REPLY = "当前进程连不上腾讯文档网关，没有收到任何回包"
+MSG_SANDBOX = ("这个网页服务没有启动子进程的权限（它是从助手会话里起的）。"
+               "把服务关掉，双击项目里的 start.bat 重开一次就能正常同步；记录已安全存在本地")
 MSG_HTTP = "腾讯文档网关访问失败"
 MSG_TIMEOUT = "写腾讯文档超时"
 MSG_SPAWN = "调不起腾讯文档客户端脚本"
@@ -32,6 +36,8 @@ def humanize(exc: Exception | str) -> str:
 
     if "no_token" in low:
         head = MSG_NO_TOKEN
+    elif "exit=5" in text or "sandbox" in low or "子进程被系统拒绝" in text:
+        head = MSG_SANDBOX
     elif text.startswith("空回包") or "no reply" in low:
         head = MSG_NO_REPLY
     elif "http_failed" in low or "连接" in text and "拒绝" in text:
@@ -64,21 +70,66 @@ def find_skill_dir(override: str = "") -> Path | None:
     return None
 
 
-def _run(cfg: dict, *args: str) -> tuple[int, str]:
-    skill = find_skill_dir(((cfg.get("tencent_docs") or {}).get("skill_dir") or ""))
-    if skill is None:
-        return 127, "ERROR:skill_not_found"
-    py = (cfg.get("tencent_docs") or {}).get("python") or sys.executable or "python"
+_PROXY_KEYS = ("http_proxy", "https_proxy", "all_proxy")
+
+
+def _debug(msg: str) -> None:
+    """写排查日志；日志失败绝不影响主流程。"""
+    try:
+        DEBUG_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with DEBUG_LOG.open("a", encoding="utf-8") as fp:
+            fp.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
+    except Exception:
+        pass
+
+
+def _env_no_proxy() -> dict:
+    """去掉代理变量的环境副本。"""
+    return {k: v for k, v in os.environ.items() if k.lower() not in _PROXY_KEYS}
+
+
+def _python_path(cfg: dict) -> str:
+    """解析解释器路径：优先用当前进程自己的绝对路径，别把成败交给 PATH。"""
+    raw = ((cfg.get("tencent_docs") or {}).get("python") or "").strip()
+    if raw and os.path.isabs(raw) and Path(raw).exists():
+        return raw
+    return sys.executable or raw or "python"
+
+
+def _spawn(py: str, skill: Path, args: tuple[str, ...], env: dict | None) -> tuple[int, str]:
     try:
         proc = subprocess.run(
             [py, "tencentdocs.py", *args],
-            cwd=str(skill), capture_output=True, text=True, encoding="utf-8", timeout=90,
+            cwd=str(skill), capture_output=True, text=True, encoding="utf-8",
+            timeout=90, env=env,
+            # 服务由隐藏窗口启动时 stdin 可能是无效句柄，子进程继承会直接死在启动阶段
+            # （表现为 exit=5、零输出，看着像"网关不通"，其实根本没发请求）。
+            stdin=subprocess.DEVNULL,
         )
     except subprocess.TimeoutExpired:
         return 124, "ERROR:timeout"
     except OSError as exc:
         return 126, f"ERROR:spawn_failed({exc})"
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+
+def _run(cfg: dict, *args: str) -> tuple[int, str]:
+    skill = find_skill_dir(((cfg.get("tencent_docs") or {}).get("skill_dir") or ""))
+    if skill is None:
+        return 127, "ERROR:skill_not_found"
+    py = _python_path(cfg)
+
+    code, out = _spawn(py, skill, tuple(args), None)
+    # 空回包 + 非零退出 = CLI 在 HTTP 层就失败，它在这条路上什么也不打印。
+    # 不管有没有代理，都清掉代理再试一次：这类失败多半出在本地网络环境上，
+    # 一次重试几乎没有代价，却能挡掉"服务被环境悄悄拖死"这类哑故障。
+    if code != 0 and not out.strip():
+        first = code
+        code, out = _spawn(py, skill, tuple(args), _env_no_proxy())
+        _debug(f"{args[:2]} 空回包重试 first_exit={first} second_exit={code} "
+               f"py={py} exists={Path(py).exists()} skill={skill} cwd={os.getcwd()} "
+               f"has_out={bool(out.strip())} out={out.strip()[:200]!r}")
+    return code, out
 
 
 def call(cfg: dict, service: str, tool: str, args: dict) -> dict:
@@ -88,7 +139,10 @@ def call(cfg: dict, service: str, tool: str, args: dict) -> dict:
     if out.startswith("ERROR:"):
         raise RuntimeError(out)
     if not out:
-        # 空回包=请求根本没落到服务端（网关不通/代理拦截），CLI 在这条路径上不打印任何东西
+        # 空回包=请求根本没落到服务端。exit=5 是 Windows 的 ACCESS_DENIED：
+        # 子进程连启动都被拒（服务从受限的会话里起来的），跟网关无关。
+        if code == 5:
+            raise RuntimeError("子进程被系统拒绝启动(exit=5)")
         raise RuntimeError(f"空回包(exit={code})")
     try:
         envelope = json.loads(out)
@@ -133,6 +187,8 @@ def probe(cfg: dict) -> dict:
     if "no_token" in out:
         return {"can_write": False, "reason": "no_token", "hint": MSG_NO_TOKEN}
     if not out:
+        if code == 5:
+            return {"can_write": False, "reason": "sandbox", "hint": MSG_SANDBOX}
         return {"can_write": False, "reason": "no_reply", "hint": MSG_NO_REPLY}
     return {"can_write": False, "reason": "other", "hint": humanize(out)}
 
