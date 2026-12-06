@@ -87,8 +87,8 @@ def build_reminder(cfg: dict) -> dict:
 MODULE = {
     "name": "money",
     "title": "记账",
-    "desc": "每天提醒记账；无账单接口，只做手动记录",
-    "default_time": "21:30",
+    "desc": "每天 22:00 提醒记账；记账本身在您自己的软件里做，本模块只催",
+    "default_time": "22:00",
     "api": {"records": list_records, "add": add_record},
     "reminder": build_reminder,
 }

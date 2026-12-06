@@ -21,7 +21,33 @@ def collect(cfg: dict) -> list[dict]:
         item.setdefault("title", spec.get("title", name))
         item.setdefault("time", (cfg.get("reminders") or {}).get(name) or spec.get("default_time") or "")
         items.append(item)
+    items.extend(standalone(cfg, {str(i.get("module")) for i in items}))
     return items
+
+
+def standalone(cfg: dict, skip: set[str] | None = None) -> list[dict]:
+    """配置里直接写的提醒项，不需要打开对应模块。
+
+    用途：记账这类「只在别处记、这里只想被催一句」的事，开着模块会多一个用不到的
+    页面。已启用的同名模块优先，避免同一条提醒出现两次。
+    """
+    skip = skip or set()
+    out: list[dict] = []
+    for raw in cfg.get("standalone_reminders") or []:
+        if not isinstance(raw, dict):
+            continue
+        key = str(raw.get("key") or raw.get("title") or "").strip()
+        if not key or key in skip:
+            continue
+        out.append({
+            "module": key,
+            "title": raw.get("title") or key,
+            "text": raw.get("text") or "",
+            "href": raw.get("href") or "",
+            "time": raw.get("time") or (cfg.get("reminders") or {}).get(key) or "",
+            "standalone": True,
+        })
+    return out
 
 
 def render_text(cfg: dict) -> str:
@@ -45,5 +71,8 @@ def status(cfg: dict) -> list[dict]:
         item["title"] = spec.get("title", name)
         item["time"] = (cfg.get("reminders") or {}).get(name) or spec.get("default_time") or ""
         item["pending"] = len(storage.list_records(name, storage.INBOX))
+        out.append(item)
+    for item in standalone(cfg, {str(i.get("module")) for i in out}):
+        item["pending"] = 0
         out.append(item)
     return out

@@ -4,15 +4,24 @@
     "port": 8765
   },
   "reminders": {
-    "money": "21:30",
-    "diary": "21:00",
+    "money": "22:00",
+    "diary": "22:00",
     "csdn": "09:00"
   },
+  "standalone_reminders": [
+    {
+      "key": "money",
+      "title": "记账",
+      "time": "22:00",
+      "text": "该记账了。记录在您自己的记账软件里，这里只负责催"
+    }
+  ],
   "modules": {
     "money": {
       "enabled": false,
       "title": "记账",
-      "desc": "每天提醒记账；支付宝/微信无查询接口，只做手动记录"
+      "desc": "只在 22:00 提醒记账；账目记在您自己的软件里，本模块不记也不查账单",
+      "hide_on_home": true
     },
     "diary": {
       "enabled": true,

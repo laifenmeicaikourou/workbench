@@ -140,7 +140,8 @@ INDEX_HTML = """<!DOCTYPE html>
       var key = d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
       todayDone = records.records.some(function(r){ return r.date === key; });
     }
-    setMetric("m-today", todayDone ? "已写" : "未写", "", todayDone ? "今天的五段已进文档" : "21:00 提醒，写完直接进文档", todayDone ? "good" : "warn");
+    var dtime = (diary && diary.time) || "";
+    setMetric("m-today", todayDone ? "已写" : "未写", "", todayDone ? "今天的五段已进文档" : (dtime ? dtime + " 提醒，写完直接进文档" : "写完直接进文档"), todayDone ? "good" : "warn");
 
     if (st && typeof st.current === "number") {
       var scls = st.today_done ? "good" : (st.current ? "" : "warn");
@@ -199,7 +200,14 @@ def _asset(path: str) -> tuple[bytes, str] | None:
 
 def _index_page(cfg: dict) -> bytes:
     cards = []
+
+    def hidden(spec: dict) -> bool:
+        # hide_on_home：只在提醒里出现、不需要页面的模块（如记账只做催办）
+        return bool((spec or {}).get("hide_on_home"))
+
     for name, spec in enabled_modules(cfg).items():
+        if hidden(spec):
+            continue
         cards.append(
             f'<a class="tile" href="/modules/{name}/"><div class="tt"><b>{spec.get("title", name)}</b>'
             f'<span>{((cfg.get("reminders") or {}).get(name) or spec.get("default_time") or "")}</span></div>'
@@ -208,7 +216,7 @@ def _index_page(cfg: dict) -> bytes:
     for name in ("money", "csdn"):
         spec = (cfg.get("modules") or {}).get(name) or {}
         title = spec.get("title") or name
-        if name not in enabled_modules(cfg):
+        if name not in enabled_modules(cfg) and not hidden(spec):
             desc = spec.get("desc") or "这块还没打开"
             cards.append(f'<div class="tile off"><div class="tt"><b>{title}</b><span>还没打开</span></div>'
                          f'<p>{desc}</p><p class="hint" style="margin-top:auto;padding-top:10px">想用跟我说一声，打开就行</p></div>')

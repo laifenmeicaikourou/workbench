@@ -330,7 +330,7 @@ MODULE = {
     "name": "diary",
     "title": "日记",
     "desc": "五段式日记，提交后按原档格式追加到腾讯文档末尾",
-    "default_time": "21:00",
+    "default_time": "22:00",
     "api": {"submit": handle_submit, "sync": handle_sync, "records": list_records,
             "capability": capability, "backup": backup_status,
             "stats": stats_summary, "refresh-stats": refresh_stats,
