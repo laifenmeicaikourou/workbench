@@ -57,14 +57,18 @@ HF_OFFICIAL = "https://huggingface.co/api/models"
 # WorkBuddy 官方更新日志（公开页面，直连可读，能解析出版本号 + 日期）
 WB_CHANGELOG = "https://www.workbuddy.cn/docs/workbuddy/Changelog"
 
-# 显示名 / Hugging Face 组织账号。国内厂商发新模型第一站几乎都在这儿。
+# 显示名 / Hugging Face 组织账号。
+# 豆包本体不开源（只在火山引擎走 API），模型仓库里查不到「Doubao」这个名字；
+# 它的底座能力发布落在字节 Seed 团队的开源账号上，所以这两家并在一条看。
+# 实测：豆包官网、豆包 PC 下载页、字节 Seed 官网全是前端渲染，
+# 网页源码里既没有版本号也没有发布记录，爬不到；App Store 的版本号不算能力发布，不采。
 VENDORS = [
     ("DeepSeek", "deepseek-ai"),
     ("千问 Qwen", "Qwen"),
     ("Kimi", "moonshotai"),
+    ("豆包 · 字节 Seed", "ByteDance-Seed"),
     ("智谱 GLM", "zai-org"),
     ("MiniMax", "MiniMaxAI"),
-    ("字节 Seed", "ByteDance-Seed"),
     ("腾讯混元", "tencent"),
 ]
 # 全球趋势榜里认这些账号算国产（含几家没单列的：智源、阶跃、零一、上海 AI Lab 等）
@@ -530,7 +534,7 @@ def _day_of(model: dict, key: str) -> date:
 
 
 def _vendor_latest(display: str, org: str) -> dict:
-    """这家厂商最近一次「有分量」的动作。
+    """这家厂商最近一次「有分量」的能力发布（开源模型这一侧）。
 
     排序踩过的两个坑（2026-12-06 实测）：
     1. 只按 lastModified 取最新 —— 会抓到 0 下载、1 个赞的实验仓库
@@ -554,6 +558,7 @@ def _vendor_latest(display: str, org: str) -> dict:
         "name": display,
         "org": org,
         "missing": False,
+        "primary": "model",
         "title": mid.split("/")[-1],
         "full": mid,
         "date": modified.isoformat(),
@@ -581,10 +586,13 @@ def _workbuddy_latest() -> dict:
     return {
         **base,
         "missing": False,
+        "primary": "product",
         "title": f"{ver} 版本发布",
         "full": "",
         "date": day,
+        "created": day,
         "fresh": True,
+        "minor": False,
         "downloads": 0,
         "likes": 0,
         "url": WB_CHANGELOG,
@@ -610,29 +618,41 @@ def _cn_on_trending(limit: int = 6, scan: int = 60) -> list[dict]:
     return out
 
 
+def _days_since(day: str) -> int | None:
+    try:
+        return (date.today() - date.fromisoformat(day)).days
+    except (TypeError, ValueError):
+        return None
+
+
+def _rel(n: int | None) -> str:
+    if n is None:
+        return ""
+    return "今天" if n <= 0 else f"{n} 天前"
+
+
 def _vendors() -> tuple[list[dict], int]:
-    """八家一起查，顺带把「今天 / 近 7 天有动作」的挑出来。"""
-    jobs = [(disp, org, _vendor_latest) for disp, org in VENDORS]
+    """七家一起查，顺带算「几天前」。"""
     rows: list[dict] = []
     with ThreadPoolExecutor(max_workers=8) as pool:
-        futs = {pool.submit(fn, disp, org): (disp, org) for disp, org, fn in jobs}
-        futs[pool.submit(_workbuddy_latest)] = ("WorkBuddy", "workbuddy")
+        futs: dict = {}
+        for disp, org in VENDORS:
+            futs[pool.submit(_vendor_latest, disp, org)] = disp
+        futs[pool.submit(_workbuddy_latest)] = "WorkBuddy"
         for fut in list(futs):
             try:
                 rows.append(fut.result())
             except Exception:  # noqa: BLE001
-                disp, org = futs[fut]
-                rows.append({"name": disp, "org": org, "missing": True})
+                rows.append({"name": futs[fut], "missing": True})
 
-    for r in rows:   # 补上「几天前」和是否躺平
+    for r in rows:
         if r.get("missing"):
             r["days"], r["ago"], r["stale"] = None, "没取到", False
             continue
-        n = (date.today() - date.fromisoformat(r["date"])).days
-        r["days"] = n
-        r["ago"] = "今天" if n <= 0 else (f"{n} 天前" if n < 30 else f"{n} 天前")
-        r["stale"] = n >= 30         # 满一个月没动静就变灰
-    alive = len([r for r in rows if not r.get("missing") and (r.get("days") or 99) <= 7])
+        n = _days_since(r.get("date") or "")
+        r["days"], r["ago"] = n, _rel(n)
+        r["stale"] = bool(n is not None and n >= 30)   # 满一个月没动静，整行变淡
+    alive = len([r for r in rows if not r.get("missing") and (r.get("days") if r.get("days") is not None else 99) <= 7])
     return rows, alive
 
 
@@ -763,13 +783,9 @@ def _fill_from_cache(data: dict) -> dict:
         if v.get("missing") or not v.get("date"):
             v["days"], v["ago"], v["stale"] = None, v.get("ago") or "没取到", False
             continue
-        try:
-            n = (date.today() - date.fromisoformat(v["date"])).days
-        except ValueError:
-            continue
-        v["days"] = n
-        v["ago"] = "今天" if n <= 0 else f"{n} 天前"
-        v["stale"] = n >= 30
+        n = _days_since(v["date"])
+        v["days"], v["ago"] = n, _rel(n)
+        v["stale"] = bool(n is not None and n >= 30)
     if data.get("translate_quota_out") and not missing:
         data["translate_quota_out"] = False
     return data

@@ -68,7 +68,14 @@ python workbench.py backup list # 看现有备份清单
 GitHub 上也只发归档用的 release（`deepseek-ai/DeepSeek-V3` 的 release 是「created for archival purposes」）。
 唯一稳定的一手信号是 **Hugging Face 模型库**：国内厂商发新模型，第一站几乎都在这儿。
 
-覆盖 8 家：DeepSeek、千问 Qwen、Kimi、智谱 GLM、MiniMax、字节 Seed、腾讯混元、WorkBuddy。
+覆盖 8 条：DeepSeek、千问 Qwen、Kimi、**豆包 · 字节 Seed**、智谱 GLM、MiniMax、腾讯混元、WorkBuddy。
+
+**豆包为什么和字节 Seed 并作一条**：豆包本体不开源，只在火山引擎走 API，模型仓库里查不到 `Doubao` 这个名字
+（`hf-mirror` 搜 doubao 只有个人上传的杂项，`bytedance` 组织是空的）。实测六条路全堵：豆包官网、
+`/changelog`、电脑版下载页、字节 Seed 官网、Seed 研究页、火山发布中心 —— 前五个是前端渲染，
+源码里没有版本号也没有发布记录；火山发布中心只嵌了 3 条 2025-10-16 的旧公告，火山方舟文档页
+第二次请求就返回 4606 字节的壳（反爬）。所以这一行看的是字节 Seed 团队公开的模型能力发布，
+不拿 App 商店的版本号充数（那只是打包版本，不是能力发布）。
 
 **筛选逻辑（踩过两个坑才定下来）**：只按 `lastModified` 取最新，会把当天新建、0 下载 1 个赞的实验仓库
 （`tencent/WeMM-Decision-35B-A3B` 就是）当成「腾讯刚发大模型」，是误报；只按 `likes` 排又永远显示半年前的老模型。
