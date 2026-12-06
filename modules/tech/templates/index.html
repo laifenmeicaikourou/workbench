@@ -72,7 +72,7 @@
     <div>
       <a class="back" href="/">← 工作台</a>
       <h1>科技热点</h1>
-      <p class="sub" id="sub">微博 · 抖音 · 头条 · 百度 四家热搜 · 国产厂商动态 · AI 动态</p>
+      <p class="sub" id="sub">微博 · 抖音 · 头条 · 百度 四家热搜 · 股市热搜 · 国产厂商动态 · AI 动态</p>
     </div>
     <div class="tools">
       <button class="ghost" id="theme" type="button">深浅</button>
@@ -93,6 +93,10 @@
       同一件事换了个说法（比如一处写「王楚钦」、另一处写「国乒」）会认不出来，那就退化成两条单平台条目，信息不丢，只是没排前面。<br>
       热搜反映的是大众关注度，科技本来就是少数派，多数日子只有几条甚至一条没有 —— 没有就如实写没有，不拿娱乐新闻凑数。
       热度值是该词在所属榜上的原始数值，各家口径不同，只能跟自己榜比，不能横向对比。<br>
+      <b>股市热搜</b>跟科技热搜是同一批条目，换一张词表再筛一遍。只认硬信号：涨停、跌停、收盘、
+      股价、市值、财报、IPO、降准降息、汇率、金价、比特币这类；<b>不认</b>「大涨」「指数」「上市」
+      这种宽词 —— 否则「蔬菜价格大涨」「新车上市」「幸福指数」都会被当成股市新闻。
+      一条同时像科技又像股市的（英伟达财报、芯片股涨停）归股市，不在两处重复出现。排序规则一样，几家同榜的排前面。<br>
       <b>国产厂商动态</b>看的是各家在 Hugging Face 上的模型仓库，走国内镜像，免费公开接口，不用开代理；
       WorkBuddy 走官网更新日志。只认「有分量的发布」（30 赞或 2000 下载以上才算），
       不然会把当天新建、无人问津的实验仓库当成大新闻。超过一个月没动静的会变淡。<br>
@@ -108,6 +112,11 @@
   <div class="sec">
     <h2>科技热搜 <span class="cnt" id="cnt-hot"></span></h2>
     <div class="panel" id="hot"><div class="empty2">读取中…</div></div>
+  </div>
+
+  <div class="sec">
+    <h2>股市热搜 <span class="cnt" id="cnt-market"></span></h2>
+    <div class="panel" id="market"><div class="empty2">读取中…</div></div>
   </div>
 
   <div class="sec">
@@ -140,20 +149,20 @@
   function num(n){ return (n || 0).toLocaleString(); }
   function wan(n){ return !n ? "" : (n >= 10000 ? (n / 10000).toFixed(1) + " 万" : String(n)); }
 
-  function renderHot(rows, total, top, failed, nSources){
-    var box = el("hot");
+  function renderHotInto(boxId, cntId, rows, total, top, failed, nSources, what){
+    var box = el(boxId);
     rows = rows || [];
     failed = failed || [];
     var nm = rows.filter(function(g){ return g.multi; }).length;
-    el("cnt-hot").textContent = rows.length
+    el(cntId).textContent = rows.length
       ? rows.length + " 条" + (nm ? " · " + nm + " 条多平台同榜" : "") +
         " · " + (nSources || 4) + " 家共 " + total + " 条"
       : (total ? (nSources || 4) + " 家共 " + total + " 条" : "");
     if (!rows.length) {
       var html = '<div class="empty2">今天 ' + (nSources || 4) + ' 家热榜共 ' + (total || 0) +
-                 " 条里没有科技类条目。</div>";
+                 " 条里没有" + what + "条目。</div>";
       if (top && top.length) {
-        html += '<details class="refbox"><summary>看看各家榜首（不是科技）</summary>' +
+        html += '<details class="refbox"><summary>看看各家榜首（不是' + what + '）</summary>' +
           top.map(function(x){
             return '<div class="item"><div class="line1"><span class="src">' + esc(x.source) + '</span>' +
               '<span class="hott">' + esc(x.word) + '</span>' +
@@ -181,6 +190,13 @@
     (nm ? "左边有蓝线的 = 2 家以上同时在榜，排在最前。" : "") +
     "热度是该词在所属榜的原始值，各家口径不同，只看同一家的高低。" +
     (failed.length ? "（" + failed.map(esc).join("；") + "）" : "") + "</div>";
+  }
+
+  function renderHot(rows, total, top, failed, nSources){
+    renderHotInto("hot", "cnt-hot", rows, total, top, failed, nSources, "科技类");
+  }
+  function renderMarket(rows, total, failed, nSources){
+    renderHotInto("market", "cnt-market", rows, total, [], failed, nSources, "股市类");
   }
   function toast(text, warn){
     var box = el("toast");
@@ -254,6 +270,7 @@
   function paint(d){
     if (!d || d.empty) {
       renderHot([], 0, [], [], 4);
+      renderMarket([], 0, [], 4);
       renderVendors([], 0);
       renderTrend([]);
       renderNews([]);
@@ -265,6 +282,8 @@
     el("sub").textContent = "上次抓取：" + (d.fetched_at || "—") + "　·　" + how + via;
     renderHot(d.hot, d.hot_total, d.hot_top, d.hot_failed,
               (d.hot_sources || []).length || 4);
+    renderMarket(d.market, d.hot_total, d.hot_failed,
+                 (d.hot_sources || []).length || 4);
     renderVendors(d.vendors, d.vendors_alive);
     renderTrend(d.cn_trending);
     renderNews(d.news);

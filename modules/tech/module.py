@@ -128,6 +128,22 @@ TECH_WORDS = ("ai", "人工智能", "大模型", "算力", "芯片", "半导体"
 NOT_TECH = ("游行", "抗议", "声援", "袭击", "战争", "导弹", "坠机", "车祸", "火灾",
             "地震", "暴雨", "台风", "选举", "总统", "外交", "遇难", "身亡", "事故")
 
+# 股市 / 财经词表（热搜里筛，跟科技共用同一批条目）
+# 只收「硬信号」：涨停、收盘、股价、财报、IPO、降准降息、汇率、金价……
+# 故意不收「大涨」「大跌」「指数」「上市」「黄金」——
+# 「蔬菜价格大涨」「新车上市」「幸福指数」「黄金周」全会被误判成股市新闻。
+# 同时命中股市和科技的条目归股市（英伟达财报是财经新闻，不是科技新闻），只出现一次。
+MARKET_WORDS = ("股市", "a股", "港股", "美股", "b股", "h股",
+                "上证", "深证", "沪指", "深成指", "创业板", "科创板", "北交所",
+                "恒生指数", "恒指", "纳斯达克", "纳指", "道指", "标普",
+                "涨停", "跌停", "收盘", "开盘", "股价", "股票", "券商", "基金",
+                "市值", "财报", "业绩预告", "分红", "回购", "减持", "增持", "停牌",
+                "ipo", "打新", "上市首日", "挂牌上市", "退市", "并购", "重组",
+                "牛市", "熊市", "北向资金", "主力资金", "成交额", "两市",
+                "降准", "降息", "加息", "美联储", "国债", "债券", "汇率",
+                "金价", "油价", "大宗商品", "比特币", "加密货币", "虚拟货币",
+                "存款利率", "房贷利率", "通胀", "cpi", "ppi")
+
 AI_WORDS = ("ai", "人工智能", "大模型", "模型", "智能体", "agent", "llm", "openai", "deepseek",
             "英伟达", "nvidia", "算力", "机器学习", "深度学习", "chatgpt", "gemini", "claude",
             "生成式", "多模态", "机器人", "推理", "芯片", "gpt", "训练", "开源模型", "agi")
@@ -450,6 +466,12 @@ def _is_tech_word(word: str) -> bool:
     return any(w in low for w in TECH_WORDS)
 
 
+def _is_market_word(word: str) -> bool:
+    """股市词先判：一条同时像科技又像股市的，归股市（财报、芯片股涨停都是财经新闻）。"""
+    low = (word or "").lower()
+    return any(w in low for w in MARKET_WORDS)
+
+
 # ---------------------------------------------------------------- 热搜（四家合并）
 _CN_RUN = re.compile(r"[\u4e00-\u9fa5]+")
 _EN_RUN = re.compile(r"[a-z0-9]+")
@@ -536,38 +558,30 @@ def _hot_one(name: str) -> dict:
                               "hot": int(r.get("hotScore") or 0), "rank": i,
                               "url": r.get("rawUrl") or r.get("url") or ""})
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
-        return {"items": [], "total": 0, "error": f"{name}热搜没取到：{type(exc).__name__}",
-                "top": []}
+        return {"items": [], "market": [], "total": 0,
+                "error": f"{name}热搜没取到：{type(exc).__name__}", "top": []}
 
-    tech = [x for x in items if x["word"] and _is_tech_word(x["word"])]
+    # 股市优先：同时命中两张词表的归股市，科技列表里不再重复出现
+    market = [x for x in items if x["word"] and _is_market_word(x["word"])]
+    tech = [x for x in items
+            if x["word"] and _is_tech_word(x["word"]) and not _is_market_word(x["word"])]
     # 该榜榜首（明说不是科技），科技条目为 0 时给个参照，免得以为程序坏了
     top = [{"source": name, "word": x["word"][:60], "hot": x["hot"], "rank": x["rank"]}
            for x in [y for y in items if y["word"]][:1]]
-    return {"items": tech, "total": len([r for r in rows if r]), "error": "", "top": top}
+    return {"items": tech, "market": market,
+            "total": len([r for r in rows if r]), "error": "", "top": top}
 
 
-def _hot_all() -> dict:
-    """四家一起抓，合并、跨平台归并、排序。
+def _merge_groups(rows: list[dict]) -> list[dict]:
+    """跨平台归并同一件事，再排序。
 
-    保留全部科技条目（一条不删），只做排序和标注：
-    ≥2 家同时上榜的排最前（那才是真热点），且页面上高亮 + 注明是哪几家。
+    保留每一条（一条不删），只做排序和标注：≥2 家同时上榜的排最前（那才是真热点），
+    页面上高亮 + 注明是哪几家。同一家榜里的两条独立条目永不合并。
     """
-    got: dict = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for name, res in zip(HOT_SOURCES, pool.map(_hot_one, HOT_SOURCES)):
-            got[name] = res
-
-    errors = [r["error"] for r in got.values() if r.get("error")]
-    total = sum(r.get("total") or 0 for r in got.values())
-    tops = []
-    for name in HOT_SOURCES:
-        tops.extend((got[name].get("top") or [])[:1])
-
-    # 归并：按热度从高到低看，能并进已有组就并（不同平台热度量级不同，只做组内代表词的取舍）
     groups: list[dict] = []
     for name in HOT_SOURCES:
-        rows = sorted(got[name]["items"], key=lambda x: (x["rank"] or 99))
-        for it in rows:
+        part = sorted([x for x in rows if x["source"] == name], key=lambda x: (x["rank"] or 99))
+        for it in part:
             for g in groups:
                 if it["source"] in g["sources"]:
                     continue          # 同一家榜内不合并（一个榜里两条独立条目）
@@ -593,7 +607,30 @@ def _hot_all() -> dict:
         g["rows"] = [{"source": x["source"], "word": x["word"],
                       "rank": x["rank"], "hot": x["hot"]} for x in g["items"]]
     groups.sort(key=lambda g: (-g["n"], g["rank"] or 99))
-    return {"items": groups, "total": total, "error": "；".join(errors), "top": tops,
+    return groups
+
+
+def _hot_all() -> dict:
+    """四家一起抓，科技和股市各合并一份、各排一次序。"""
+    got: dict = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for name, res in zip(HOT_SOURCES, pool.map(_hot_one, HOT_SOURCES)):
+            got[name] = res
+
+    errors = [r["error"] for r in got.values() if r.get("error")]
+    total = sum(r.get("total") or 0 for r in got.values())
+    tops = []
+    for name in HOT_SOURCES:
+        tops.extend((got[name].get("top") or [])[:1])
+
+    tech_rows, market_rows = [], []
+    for name in HOT_SOURCES:
+        tech_rows.extend(got[name].get("items") or [])
+        market_rows.extend(got[name].get("market") or [])
+
+    return {"items": _merge_groups(tech_rows),
+            "market": _merge_groups(market_rows),
+            "total": total, "error": "；".join(errors), "top": tops,
             "failed": [r["error"] for r in got.values() if r.get("error")]}
 
 
@@ -900,13 +937,17 @@ def _fill_from_cache(data: dict) -> dict:
             n["title_zh"] = trans.get(n.get("title") or "", "")
         if not n.get("cn") and not n.get("title_zh"):
             missing += 1
-    # 旧缓存的热搜是单平台老结构（只有 word/hot/rank/url），补成新结构免得页面错乱
-    for g in data.get("hot") or []:
-        if "sources" not in g:
-            g["sources"] = ["抖音"]
-            g["n"], g["multi"] = 1, False
-            g["rows"] = [{"source": "抖音", "word": g.get("word"), "rank": g.get("rank"),
-                          "hot": g.get("hot")}]
+    # 旧缓存的热搜是单平台老结构（只有 word/hot/rank/url），补成新结构免得页面错乱；
+    # 股市那块是后来加的，老缓存里干脆没有，补空列表
+    for key in ("hot", "market"):
+        for g in data.get(key) or []:
+            if "sources" not in g:
+                g["sources"] = ["抖音"]
+                g["n"], g["multi"] = 1, False
+                g["rows"] = [{"source": "抖音", "word": g.get("word"), "rank": g.get("rank"),
+                              "hot": g.get("hot")}]
+        if key not in data:
+            data[key] = []
     data.setdefault("hot_sources", list(HOT_SOURCES))
     data.setdefault("hot_failed", [])
     # 「几天前」按今天重算：缓存里存的是抓取当天算的，隔天再看就不准了
@@ -932,7 +973,7 @@ def load(cfg: dict | None = None, payload: dict | None = None) -> dict:
             data = {}
     if not data:
         return {"ok": True, "empty": True, "fetched_at": "", "hot": [], "hot_total": 0,
-                "daily": [], "weekly": [], "monthly": [], "news": [],
+                "market": [], "daily": [], "weekly": [], "monthly": [], "news": [],
                 "vendors": [], "vendors_alive": 0, "cn_trending": [],
                 "message": "还没抓过。点上面的「抓取最新」才会联网。"}
     data = _fill_from_cache(data)
@@ -1005,11 +1046,11 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
         errors.append("资讯源一个都没返回")
 
     # 热搜：四家合并。时效性最强，抓不到就空着，绝不沿用昨天的（会误导成今天的热点）
-    hot = {"items": [], "total": 0, "error": "", "top": [], "failed": []}
+    hot = {"items": [], "market": [], "total": 0, "error": "", "top": [], "failed": []}
     try:
         hot = _hot_all()
     except Exception as exc:  # noqa: BLE001
-        hot = {"items": [], "total": 0, "top": [], "failed": [],
+        hot = {"items": [], "market": [], "total": 0, "top": [], "failed": [],
                "error": f"热搜没取到：{type(exc).__name__}"}
     if hot.get("error"):
         errors.append(hot["error"])
@@ -1075,6 +1116,7 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
         "hot_top": hot.get("top") or [],
         "hot_failed": hot.get("failed") or [],
         "hot_sources": list(HOT_SOURCES),
+        "market": hot.get("market") or [],
         "daily": daily,
         "weekly": weekly,
         "monthly": monthly,
@@ -1097,6 +1139,7 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
     payload_out["message"] = (
         f"抓好了：热搜 {len(hot['items'])} 条"
         f"（{len([g for g in hot['items'] if g.get('multi')])} 条多平台同榜）"
+        f" · 股市 {len(hot.get('market') or [])} 条"
         f" · 厂商 {alive}/{len(vendors)} 家近 7 天有动作"
         f" · 日 {len(daily)} · 周 {len(weekly)}"
         f" · 月 {len(monthly)} · 资讯 {len(news)}"
@@ -1110,7 +1153,7 @@ def refresh(cfg: dict | None = None, payload: dict | None = None) -> dict:
 MODULE = {
     "name": "tech",
     "title": "科技热点",
-    "desc": "微博 / 抖音 / 头条 / 百度四家热搜里的科技条目（2 家以上同榜排前并高亮）+ 国产厂商模型动态 + AI 动态；点开才联网",
+    "desc": "微博 / 抖音 / 头条 / 百度四家热搜里的科技条目与股市条目（2 家以上同榜排前并高亮）+ 国产厂商模型动态 + AI 动态；点开才联网",
     "default_time": "手动",
     "api": {"feed": load, "refresh": refresh},
 }
