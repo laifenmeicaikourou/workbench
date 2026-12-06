@@ -69,20 +69,13 @@ def build_blocks(cfg: dict, date_line: str, items: dict, reflections: dict) -> l
 
     for spec in layout["items"]:
         name = spec["name"] if isinstance(spec, dict) else str(spec)
-        indented = isinstance(spec, dict) and bool(spec.get("indent"))
+        extra = "\t" if isinstance(spec, dict) and spec.get("indent") else ""
         content = (items.get(name) or "").strip()
         body = f" {content}" if content else ""
-        # 缩进宽度 = 两个全角空格（约 2 个字）。缩进行的值天然比不缩进行靠右这么多，
-        # 所以不缩进的行要在冒号后补等宽空白，四行的值才落在同一条竖线上。
-        # 2026-12-06 实测截图：值相差 28px，恰好等于缩进宽度。
-        indent = "\u3000\u3000"
-        if not content:
-            text = (indent if indented else "") + f"{name}："
-        elif indented:
-            text = indent + f"{name}：{body}"
-        else:
-            text = f"{name}：{indent}{body}"
-        blocks.append({"text": text, "level": "0", "fmt": LABEL_FMT})
+        # 行首统一缩进一格：条目是挂在「客观事实记录：」下面的，四行要齐平（和「学习」同列）；
+        # 冒号后面只用一个空格，绝不用制表符或全角空格补齐——
+        # 2026-12-06 用户按截图指出"是前面没有 tab 出来，后面的内容是空格"。
+        blocks.append({"text": f"\t{extra}{name}：{body}", "level": "0", "fmt": LABEL_FMT})
 
     blocks.append({"text": BLANK, "level": "0"})  # 条目与情绪感受之间的空行
 
