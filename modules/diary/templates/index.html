@@ -37,6 +37,9 @@
   button.ghost{background:#fff;color:var(--accent)}
   button:disabled{opacity:.55;cursor:not-allowed}
   .hint{font-size:12px;color:var(--muted)}
+  .cap{font-size:13px;padding:11px 14px;border-radius:9px;margin-bottom:16px;line-height:1.65}
+  .cap.ok{background:#eff7f3;color:var(--ok);border:1px solid #d8ece2}
+  .cap.warn{background:#fdf4e6;color:var(--warn);border:1px solid #f2e2c9}
   .result{margin-top:14px;font-size:13px;padding:10px 12px;border-radius:8px;display:none}
   .result.ok{display:block;background:#eff7f3;color:var(--ok)}
   .result.err{display:block;background:#fdf4e6;color:var(--warn)}
@@ -59,6 +62,8 @@
     <div class="row"><span class="t" id="remind">加载中…</span><span class="p" id="pending"></span></div>
     <div style="margin-top:6px"><a id="doclink" href="#" target="_blank" rel="noopener">打开在线文档</a></div>
   </div>
+
+  <div class="cap" id="cap" style="display:none"></div>
 
   <form class="card" id="form">
     <label class="f" for="d">日期</label>
@@ -133,6 +138,36 @@ function showResult(ok, text) {
   box.textContent = text;
 }
 
+let CAN_WRITE = true;
+const BTN_WRITE = "提交并写入文档";
+const BTN_LOCAL = "提交（存本地待同步）";
+
+async function loadCapability() {
+  const box = document.getElementById("cap");
+  const btn = document.getElementById("btn");
+  try {
+    const c = await jfetch("/api/diary/capability");
+    CAN_WRITE = !!c.can_write;
+    box.style.display = "block";
+    if (CAN_WRITE) {
+      box.className = "cap ok";
+      box.textContent = "可以写入腾讯文档：提交后直接追加到文档末尾。";
+      if (!btn.disabled) btn.textContent = BTN_WRITE;
+    } else {
+      box.className = "cap warn";
+      box.innerHTML = `<b>当前写不进腾讯文档：</b>${esc(c.hint)}。<br>`
+        + "提交照样能存，内容不会丢；" + (c.pending
+          ? `已积压 <b>${c.pending}</b> 条待同步，` : "")
+        + "等下让我在会话里执行一次同步，就会按顺序写进文档。";
+      if (!btn.disabled) btn.textContent = BTN_LOCAL;
+    }
+  } catch (e) {
+    box.style.display = "block";
+    box.className = "cap warn";
+    box.textContent = "无法确认写入能力：" + e.message;
+  }
+}
+
 async function loadState() {
   try {
     const status = await jfetch("/api/status");
@@ -142,6 +177,7 @@ async function loadState() {
       document.getElementById("pending").textContent = mine.pending ? `待同步 ${mine.pending} 条` : "全部已同步";
     }
   } catch (e) { document.getElementById("remind").textContent = "读取提醒失败：" + e.message; }
+  await loadCapability();
   await loadPending();
   await loadHistory();
 }
@@ -195,12 +231,12 @@ document.getElementById("form").addEventListener("submit", async ev => {
       showResult(true, "已追加到腾讯文档末尾：" + (res.append ? res.append.date : "") + `（${res.append ? res.append.paragraphs : 0} 段）`);
       document.querySelectorAll("input[data-item],textarea[data-refl]").forEach(t => t.value = "");
     } else {
-      showResult(false, res.message + "（" + (res.error_hint || "原因未知") + "）");
+      showResult(false, res.message + (res.saved_hint ? "。" + res.saved_hint : ""));
     }
   } catch (e) {
     showResult(false, "提交失败：" + e.message);
   } finally {
-    btn.disabled = false; btn.textContent = "提交并写入文档";
+    btn.disabled = false; btn.textContent = CAN_WRITE ? BTN_WRITE : BTN_LOCAL;
     await loadState();
   }
 });
@@ -212,7 +248,7 @@ document.getElementById("syncBtn").addEventListener("click", async ev => {
     const res = await jfetch("/api/diary/sync", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: "{}"
     });
-    showResult(res.failed.length === 0, res.message + (res.failed.length ? "：" + res.failed[0].error : ""));
+    showResult(res.failed.length === 0, res.message);
   } catch (e) {
     showResult(false, "同步失败：" + e.message);
   } finally {

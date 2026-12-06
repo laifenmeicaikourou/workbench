@@ -124,9 +124,11 @@ def handle_submit(cfg: dict, payload: dict) -> dict:
         result.update(synced=True, append={"date": date_line, "paragraphs": len(info["paragraphs"])},
                       message="已追加到腾讯文档末尾")
     except Exception as exc:
-        storage.mark_record("diary", rec_id, status="pending", last_error=str(exc)[:300])
-        result.update(synced=False, error_hint=str(exc)[:300],
-                      message="已存本地，暂未写入文档（留在待同步队列）")
+        hint = td.humanize(exc)
+        storage.mark_record("diary", rec_id, status="pending", last_error=hint)
+        result.update(synced=False, error_hint=hint,
+                      message=hint,
+                      saved_hint="内容已安全存本地（待同步队列），不会丢")
     return result
 
 
@@ -173,11 +175,24 @@ def handle_sync(cfg: dict, payload: dict) -> dict:
             storage.move_record("diary", rec["id"], storage.INBOX, storage.SYNCED)
             done.append({"id": rec["id"], "date": rec["date_text"]})
         except Exception as exc:
-            storage.mark_record("diary", rec["id"], last_error=str(exc)[:300])
-            failed.append({"id": rec["id"], "date": rec.get("date_text"), "error": str(exc)[:300]})
+            hint = td.humanize(exc)
+            storage.mark_record("diary", rec["id"], last_error=hint)
+            failed.append({"id": rec["id"], "date": rec.get("date_text"), "error": hint})
             break  # 连续失败通常是凭据问题，停下别硬刷
-    return {"synced": done, "failed": failed,
-            "message": f"同步成功 {len(done)} 条，失败 {len(failed)} 条"}
+    msg = f"同步成功 {len(done)} 条，失败 {len(failed)} 条"
+    if failed:
+        msg = f"没能同步：{failed[0]['error']}"
+    return {"synced": done, "failed": failed, "message": msg}
+
+
+def capability(cfg: dict, payload: dict) -> dict:
+    """本进程现在能不能写腾讯文档；不能就明说原因，别让人对着报错猜。"""
+    info = td.probe(cfg)
+    pending = len(storage.list_records("diary", storage.INBOX))
+    info.update(pending=pending,
+                note=("" if info["can_write"] else
+                      "现在提交仍会保存到本地待同步队列，等管家在会话里执行一次同步就会写进文档。"))
+    return info
 
 
 def build_reminder(cfg: dict) -> dict:
@@ -208,6 +223,7 @@ MODULE = {
     "title": "日记",
     "desc": "五段式日记，提交后按原档格式追加到腾讯文档末尾",
     "default_time": "21:00",
-    "api": {"submit": handle_submit, "sync": handle_sync, "records": list_records},
+    "api": {"submit": handle_submit, "sync": handle_sync, "records": list_records,
+            "capability": capability},
     "reminder": build_reminder,
 }
